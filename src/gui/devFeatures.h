@@ -16,6 +16,12 @@ void SplatEditor::makeDevFeaturesGUI() {
 		return;
 	}
 	ImGui::TextWrapped("Research reproductions and practical tools");
+	if(ImGui::Button("Open Mesh Proxy")) {
+		meshProxy.open();
+		settings.showDevFeatures = false;
+	}
+	ImGui::SameLine();
+	ImGui::TextDisabled("Mesh-driven 3DGS manipulation");
 	if(ImGui::TreeNodeEx("Camera Studio", ImGuiTreeNodeFlags_DefaultOpen)) {
 		ImGui::TextWrapped("Camera paths, pose editing, independent preview and video recording.");
 		if(ImGui::Button("Open Camera Studio")) {

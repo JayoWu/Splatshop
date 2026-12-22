@@ -71,6 +71,7 @@ curl.exe -fL https://raw.githubusercontent.com/OpsiClear-4DGS/tsog/1813a0a188220
 
 - **静态高斯编辑**支持刷选、球形选择、框选、绘色、删除、平移、旋转、缩放和撤销重做。常用快捷键包括 `T / R / S` 变换、`B` 绘色、`Ctrl+D` 复制选区到新图层和 `Ctrl+E` 合并至下方图层。Windows 支持 VR 查看和编辑。[快捷键与图文操作](README.md#key-and-mouse-as-hardcoded-in-inputhandlingdesktoph)
 - **GaussianSelector** 从 **Dev → GaussianSelector** 打开。在视口画出 ROI，再用前景和背景笔画预览或应用选择。应用后的选区可以继续使用普通编辑工具。[GaussianSelector 使用说明](docs/gaussian_selector/usage.md)
+- **Mesh Proxy** 从 **Dev → Open Mesh Proxy** 打开。可从静态高斯图层或选区提取代理网格，驱动车身等物体弯曲、扭转和局部形变，预览定向光和同层投影。[Truck 示例与测试结果](docs/mesh_proxy/usage.md)
 - **Camera Studio** 从 **Dev → Camera Studio → Open Camera Studio** 打开。可以采集关键相机、编辑轨迹和姿态，在独立窗口预览，将路径保存为 JSON，或录制无声的 AVI/MJPEG 视频。[使用说明](README.md#camera-studio) · [模块结构](docs/camera_studio/architecture.md)
 - **两点测量**从工具栏的 **Measure** 打开。选择深度拾取方式后点击两个位置，即可读取场景坐标中的直线距离。可用方式包括首次透射率阈值、加权期望深度、最大权重高斯深度和 CDF/PDF 多表面深度。[四种方式的区别](README.md#two-point-measurement-and-depth-picking)
 - **多视图和实验渲染**包括共享高斯预处理的四视图、Sort-Free 加权合成、Core-Tail 透明度合成和 RaDe-GS 深度及法线显示。各渲染模式的入口和论文见英文版。[实验渲染说明](README.md#research-reproductions-and-experimental-rendering)

@@ -37,7 +37,13 @@ private:
 template<class Callback>
 void forEachRenderableSplat(Scene& scene, Callback&& visit) {
 	scene.root->traverse([&](SceneNode* node) {
-		if (auto* splats = dynamic_cast<SNSplats*>(node)) visit(splats);
+		if (auto* splats = dynamic_cast<SNSplats*>(node)) {
+			if (auto preview = splats->renderOverride.lock()) {
+				preview->visible = splats->visible;
+				preview->transform_global = splats->transform_global;
+				visit(preview.get());
+			} else visit(splats);
+		}
 		else if (auto* clip = dynamic_cast<TsogSceneNode*>(node)) visit(&clip->renderView());
 	});
 }

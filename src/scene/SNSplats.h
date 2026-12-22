@@ -12,6 +12,8 @@ using std::string;
 struct SNSplats : public SceneNode{
 
 	shared_ptr<Splats> splats = nullptr;
+	// Transient, read-only display layer. Edits and serialization use the source.
+	std::weak_ptr<SNSplats> renderOverride;
 	GaussianDataManager dmng;
 	// localIndex is stable only within this epoch. Any physical SoA reorder or
 	// compaction must advance it before selector results may be committed.

@@ -177,7 +177,11 @@ int main(int argc, char** argv) {
 	Runtime::controls->target = {-0.028, -0.100, 2.301};
 
 	vector<fs::path> paths;
-	for (int i = 1; i < argc; ++i) paths.emplace_back(argv[i]);
+	for (int i = 1; i < argc; ++i) {
+		if (fs::path(argv[i]) == "--mesh-proxy-demo" && i+1 < argc)
+			editor->meshProxy.demo(fs::path(argv[++i]));
+		else paths.emplace_back(argv[i]);
+	}
 	if (paths.empty() && fs::exists("./splatmodels/scene.json"))
 		paths.emplace_back("./splatmodels/scene.json");
 	importAssets(paths);

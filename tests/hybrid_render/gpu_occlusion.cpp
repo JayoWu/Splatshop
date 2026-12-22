@@ -23,6 +23,7 @@ using std::max;
 using std::min;
 constexpr float Infinity = std::numeric_limits<float>::infinity();
 #include "HostDeviceInterface.h"
+#include "mesh_proxy/Deformation.h"
 
 namespace {
 
@@ -212,6 +213,7 @@ void run(CUmodule meshKernel, CUmodule pointKernel, CUmodule gaussianKernel, boo
     if (uint32_t(clippedPixel) != green) throw std::runtime_error("near-plane crossing triangle disappeared");
 }
 #include "../tsog/gpu_temporal.h"
+#include "../mesh_proxy/gpu_proxy.h"
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -226,6 +228,11 @@ int main(int argc, char** argv) try {
     check(cuDeviceGetAttribute(&major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, gpu));
     check(cuDeviceGetAttribute(&minor, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, gpu));
     std::string arch = "--gpu-architecture=sm_" + std::to_string(major) + std::to_string(minor);
+    if (argc == 2 && std::string_view(argv[1]) == "--mesh-proxy") {
+        testMeshProxyGpu(compile("src/mesh_proxy/evaluate.cu", arch));
+        check(cuCtxDestroy(context));
+        return 0;
+    }
     auto gaussians = compile("src/gaussians_rendering.cu", arch);
     if (argc == 2 && std::string_view(argv[1]) == "--tsog") {
         auto evaluate = compile("src/tsog/evaluate.cu", arch);

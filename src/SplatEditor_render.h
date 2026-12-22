@@ -533,6 +533,7 @@ void SplatEditor::render(){
 	cuCtxSynchronize();
 	cameraStudio->render();
 	CudaModularProgram::resolveTimings();
+	meshProxy.afterRender(*this);
 	
 	// DRAW GUI
 	if(!ovr->isActive()){

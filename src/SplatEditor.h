@@ -28,6 +28,7 @@
 #include "common.h"
 #include "AssetLibrary.h"
 #include "camera_studio/CameraStudio.h"
+#include "mesh_proxy/Editor.h"
 
 #include "loader/GSPlyLoader.h"
 #include "loader/SplatsyFilesLoader.h"
@@ -187,6 +188,7 @@ struct SplatEditor{
 
 	AssetLibrary assetLibrary;
 	std::unique_ptr<CameraStudio> cameraStudio;
+	mesh_proxy::Editor meshProxy;
 
 	// This is prepared at the start of the frame and provides most properties for CUDA kernels
 	CommonLaunchArgs launchArgs;

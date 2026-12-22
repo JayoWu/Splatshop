@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Truck · 网格驱动的高斯形变</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin:0; background:#101416; color:#f2f6f6; font:15px/1.6 system-ui,sans-serif }
+  main { max-width:1500px; padding:24px 4vw; margin:auto }
+  header,nav,footer { display:flex; flex-wrap:wrap; align-items:center; gap:10px 16px }
+  header,footer { justify-content:space-between }
+  h1 { margin:0; font-size:clamp(22px,3vw,32px); font-weight:600 }
+  small,a { color:#80dad1; font-size:14px }
+  nav { margin:18px 0; gap:8px }
+  button { border:1px solid #465055; border-radius:7px; background:transparent; color:inherit;
+           padding:7px 14px; font:inherit; cursor:pointer }
+  button:hover { background:#223034 }
+  button[aria-pressed=true] { color:#0e2220; background:#83e0d6; border-color:#83e0d6 }
+  #view { position:relative; --at:50%; overflow:hidden; border-radius:10px; background:#21272b }
+  img { width:100%; display:block; pointer-events:none }
+  #left { position:absolute; inset:0; clip-path:inset(0 calc(100% - var(--at)) 0 0) }
+  #bar { width:2px; height:100%; position:absolute; top:0; left:var(--at); background:white; pointer-events:none }
+  #bar::after { content:'‹  ›'; position:absolute; left:1px; top:50%; transform:translate(-50%,-50%);
+                background:white; color:#172323; font:bold 21px/40px system-ui; border-radius:50%;
+                width:40px; text-align:center; box-shadow:0 2px 8px #0006 }
+  input { position:absolute; inset:0; width:100%; height:100%; opacity:0; margin:0; cursor:ew-resize; touch-action:pan-y }
+  #view:focus-within { outline:2px solid #83e0d6; outline-offset:3px }
+  label { position:absolute; top:14px; padding:4px 12px; background:#111a; border-radius:5px }
+  footer { margin-top:14px; color:#bcc8ca }
+  #error { color:#ffd596 }
+</style>
+<main>
+  <header><h1>Truck · 网格驱动的高斯形变</h1><small>Tanks and Temples &nbsp; / &nbsp; 30,000 轮</small></header>
+  <nav aria-label="对比模式"></nav>
+  <p id="error" hidden>请先从仓库根目录运行 Truck 示例，等六张截图全部生成后刷新本页。</p>
+  <div id="view">
+    <img id="right" alt=""><img id="left" alt="">
+    <label style="left:14px"></label><label style="right:14px"></label>
+    <div id="bar"></div>
+    <input type="range" min="0" max="100" step="0.1" value="50" aria-label="左图占比">
+  </div>
+  <footer><span>拖动分隔线查看同一视角下的差异。按 Home 或 End 查看单张全图。</span>
+    <a href="../../build/mesh-proxy/results/validation.json">查看数值验证 ↗</a>
+  </footer>
+</main>
+<script>
+  const modes = [
+    ['车身形变', 'rest', '原始场景', 'fixed', '固定外部距离'],
+    ['代理网格', 'rest', '原始场景', 'proxy', '网格线框'],
+    ['映射对照', 'affine', '重心坐标外推', 'fixed', '固定外部距离'],
+    ['定向光', 'fixed', '原始颜色', 'self', '光照与自阴影'],
+    ['地面投影', 'self', '仅自阴影', 'lit', '向同层投影'],
+    ['最终效果', 'rest', '原始场景', 'lit', '形变与光照']
+  ];
+  const view = document.querySelector('#view'), slider = view.querySelector('input');
+  const labels = view.querySelectorAll('label'), nav = document.querySelector('nav');
+  function slide() {
+    view.style.setProperty('--at', slider.value + '%');
+    labels[0].hidden = slider.value < 15;
+    labels[1].hidden = slider.value > 85;
+  }
+  slider.oninput = slide;
+  for (const [title, a, nameA, b, nameB] of modes) {
+    const button = document.createElement('button');
+    nav.append(button);
+    button.textContent = title;
+    button.onclick = () => {
+      for (const item of nav.children) item.setAttribute('aria-pressed', item === button);
+      document.querySelector('#error').hidden = true;
+      for (const [id, file, name, label] of [['left',a,nameA,labels[0]],['right',b,nameB,labels[1]]]) {
+        const image = document.getElementById(id);
+        image.onerror = () => { document.querySelector('#error').hidden = false; };
+        image.alt = label.textContent = name;
+        image.src = '../../build/mesh-proxy/results/' + file + '.png';
+      }
+      slider.value = 50;
+      slide();
+    };
+  }
+  nav.firstChild.click();
+</script>
+</html>

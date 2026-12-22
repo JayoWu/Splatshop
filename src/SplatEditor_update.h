@@ -351,6 +351,7 @@ void SplatEditor::update(){
 		}
 
 	// start asynchronously sending host-queued lines to device
+	meshProxy.update(*this);
 	virt_lines_host->commit(*h_numLines * sizeof(Line));
 	cuMemcpyHtoDAsync(virt_lines_host->cptr, h_lines, *h_numLines * sizeof(Line), mainstream);
 	cuMemsetD32Async(cptr_numLines_host, *h_numLines, 1, mainstream);

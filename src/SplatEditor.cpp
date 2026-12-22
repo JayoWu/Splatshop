@@ -1782,6 +1782,7 @@ void SplatEditor::drawGUI() {
 		makeMeasurementOverlay();
 		makeDevGUI();
 		makeDevFeaturesGUI();
+		meshProxy.panel(*this);
 		cameraStudio->drawGui();
 		makeEditingGUI();
 		makeColorCorrectionGui();
