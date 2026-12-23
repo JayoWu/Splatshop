@@ -134,8 +134,8 @@ void actions() {
     if (session->needsApproval()) {
         const auto& proposal = session->proposal();
         auto name = proposal.at("name").get<std::string>();
-        bool capture = name == "viewport_capture";
-        ImGui::TextColored(amber,"%s",capture ? "Share viewport image?" : "Apply editor operation?");
+        bool capture = isImageCapture(proposal.at("name"));
+        ImGui::TextColored(amber,"%s",capture ? (name=="depth_capture" ? "Share depth image?" : "Share viewport image?") : "Apply editor operation?");
         ImGui::BeginChild("##details",{0,100},true);
         ImGui::TextWrapped("%s   /   %s",name.c_str(),provider == Custom ? base : names[provider]);
         ImGui::TextWrapped("%s",proposal.at("arguments").dump().c_str());

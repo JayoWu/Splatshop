@@ -95,10 +95,13 @@ Layer duplicate(SplatEditor& e,const Layer& node,const std::string& name) {
         mesh->material.mode=m->material.mode;
         mesh->material.color=m->material.color;
         mesh->material.doubleSided=m->material.doubleSided;
+        mesh->material.wireframe=m->material.wireframe;
+        mesh->material.wireWidth=m->material.wireWidth;
         auto& texture=m->material.texture;
         if (texture.data) {
             auto bytes=read(texture.data,size_t(texture.width)*texture.height*4);
             mesh->setTexture({texture.width,texture.height},bytes.data());
+            mesh->material.mode=m->material.mode;
         }
         copy=mesh;
     } else if (auto clip=std::dynamic_pointer_cast<TsogSceneNode>(node)) {

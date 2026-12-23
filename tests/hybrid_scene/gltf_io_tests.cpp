@@ -88,6 +88,33 @@ void run(const fs::path& dir) {
 	check(model.positions[0] == glm::vec3(3,4,0) && model.uvs[2] == glm::vec2(0,1), "Unindexed glTF");
 	check(model.doubleSided && model.colors.front() == 0xffffff80u && model.texture == std::vector<uint8_t>{255,0,0,255},
 	      "glTF texture or tint was lost");
+	auto uvOnly = js;
+	uvOnly["meshes"][0]["primitives"][0].erase("material");
+	write(dir / "uv.gltf", uvOnly.dump());
+	auto untextured = GLBLoader::load(dir / "uv.gltf");
+	check(untextured.uvs == model.uvs && untextured.texture.empty(), "Untextured mesh lost its UVs");
+	// The restricted importer accepts relative textures and buffers but rejects
+	// decoded references that leave the chosen asset tree.
+	auto restricted = dir / "assets";
+	fs::create_directory(restricted);
+	write(restricted / "positions.bin", bin);
+	fs::copy_file(dir / "red pixel.ppm", restricted / "red pixel.ppm");
+	auto loadRestricted = [&](const json& doc) {
+		write(restricted / "mesh.gltf", doc.dump());
+		size_t emitted = 0;
+		try { GLBLoader::load(restricted / "mesh.gltf", [&](GLB) { ++emitted; }, restricted); }
+		catch (const std::runtime_error&) { return false; }
+		return emitted == 1;
+	};
+	check(loadRestricted(js), "In-root dependencies must load");
+	auto bad = js;
+	bad["buffers"][0]["uri"] = "%2e%2e/positions.bin";
+	check(!loadRestricted(bad), "Out-of-root buffer accepted");
+	bad = js;
+	bad["images"][0]["uri"] = "../red%20pixel.ppm";
+	check(!loadRestricted(bad), "Out-of-root texture accepted");
+	bad["images"][0]["uri"] = (dir / "red pixel.ppm").string();
+	check(!loadRestricted(bad), "Absolute texture accepted");
 	js["accessors"][0]["byteOffset"] = 60;
 	write(dir / "bad.gltf", js.dump());
 	bool rejected = false;

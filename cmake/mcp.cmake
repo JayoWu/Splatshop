@@ -23,7 +23,8 @@ if(SPLATSHOP_ENABLE_MCP)
     target_sources(${TARGET_NAME} PRIVATE src/mcp/EditorHost.cpp src/mcp/EditorTools.cpp
         src/mcp/ProxyTools.cpp src/mcp/SelectorTools.cpp
         src/mcp/EditTools.cpp src/mcp/ProjectTools.cpp src/mcp/DepthPick.cpp
-        src/mcp/SelectionTools.cpp src/mcp/CameraTools.cpp)
+        src/mcp/SelectionTools.cpp src/mcp/CameraTools.cpp
+        src/mcp/HybridTools.cpp src/mcp/RenderTools.cpp)
     target_link_libraries(${TARGET_NAME} splatshop_mcp)
     target_compile_definitions(${TARGET_NAME} PRIVATE SPLATSHOP_ENABLE_MCP=1)
 endif()

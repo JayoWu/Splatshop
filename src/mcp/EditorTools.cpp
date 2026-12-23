@@ -1,6 +1,7 @@
 #include "SplatEditor.h"
 #include "ImageLoader.h"
 #include "hybrid_scene/SceneImport.h"
+#include "hybrid_scene/MeshStyle.h"
 #include "tsog/TsogSceneNode.h"
 #include "mesh_proxy/Control.h"
 #include "Server.h"
@@ -29,9 +30,14 @@ Json layerState(SceneNode& node) {
     } else if (auto p=dynamic_cast<SNPoints*>(&node)) {
         layer["kind"]="points";
         layer["count"]=p->points->numPoints;
+        layer["pixelSize"]=p->manager.data.pixelSize;
     } else if (auto m=dynamic_cast<SNTriangles*>(&node)) {
         layer["kind"]="mesh";
         layer["count"]=m->data.count;
+        layer["material"]=hybrid_scene::MeshStyle(*m).describe();
+        layer["hasColors"]=m->data.colors!=nullptr;
+        layer["hasUV"]=m->data.uv!=nullptr;
+        layer["hasTexture"]=m->material.texture.data!=nullptr;
     } else layer["kind"]="group";
     auto bounds=node.getBoundingBox();
     if (!bounds.isDefault()) layer["bounds"]={{"min",vec(bounds.min)},{"max",vec(bounds.max)}};
@@ -66,14 +72,6 @@ Json cameraState(SplatEditor& e) {
         {"totalFrames",studio.totalFrames},{"recordingState",studio.recordingState},{"seconds",studio.seconds},{"duration",studio.duration}}}};
 }
 
-Json renderState(SplatEditor& e) {
-    auto& s=e.settings;
-    return {{"renderer",s.splatRenderer==SPLATRENDERER_3DGS?"3dgs":
-            s.splatRenderer==SPLATRENDERER_SORT_FREE?"sort_free":"perspective"},
-            {"grid",s.showGrid},{"axes",s.showAxes},{"splatSize",s.splatSize},
-            {"width",GLRenderer::width},{"height",GLRenderer::height}};
-}
-
 Json capture(int limit) {
     auto fb=GLRenderer::view.framebuffer;
     const int w=fb->width,h=fb->height;
@@ -101,7 +99,7 @@ void ensureFree(SplatEditor& e) {
     if (e.cameraStudio->inspect().recording) throw std::runtime_error("Recording in progress.");
 }
 
-std::filesystem::path assetPath(const std::string& input) {
+std::filesystem::path assetRoot() {
     namespace fs=std::filesystem;
 #ifdef _WIN32
     auto directory=_wgetenv(L"SPLATSHOP_MCP_ASSET_ROOT");
@@ -109,16 +107,22 @@ std::filesystem::path assetPath(const std::string& input) {
     auto directory=std::getenv("SPLATSHOP_MCP_ASSET_ROOT");
 #endif
     if (!directory || !*directory) throw std::runtime_error("Import disabled. Set SPLATSHOP_MCP_ASSET_ROOT before starting the editor.");
+    return fs::canonical(directory);
+}
+
+std::filesystem::path assetPath(const std::string& input,const std::filesystem::path& root,bool gltf) {
     auto relative=fs::u8path(input);
     if (relative.has_root_path() || input.find(':')!=std::string::npos)
         throw std::invalid_argument("Use a path relative to the configured asset root.");
-    auto root=fs::canonical(directory);
     auto file=fs::canonical(root/relative);
     auto rel=file.lexically_relative(root);
     if (rel.empty() || *rel.begin()==".." || !fs::is_regular_file(file))
         throw std::invalid_argument("Expected an asset inside the configured root.");
     auto ext=file.extension().string();
-    if (!iEndsWith(ext,".ply") && !iEndsWith(ext,".tsog") && !iEndsWith(ext,".obj"))
+    if (gltf) {
+        if (!iEndsWith(ext,".gltf") && !iEndsWith(ext,".glb"))
+            throw std::invalid_argument("Expected a .gltf or .glb file.");
+    } else if (!iEndsWith(ext,".ply") && !iEndsWith(ext,".tsog") && !iEndsWith(ext,".obj"))
         throw std::invalid_argument("Import supports self-contained PLY, OBJ and TSOG assets.");
     return file;
 }
@@ -161,7 +165,7 @@ Registry editorTools(SplatEditor* e) {
     r.tool("scene_import","Append and select a PLY, OBJ or TSOG from SPLATSHOP_MCP_ASSET_ROOT. Use relative paths. Poll editor_state for loading=false, then camera_set with frameLayer.",
         object({{"path",{{"type","string"}}}},{"path"}),[e](const Json& p){
             ensureFree(*e);
-            importSceneAsset(*e,assetPath(p.at("path").get<std::string>()));
+            importSceneAsset(*e,assetPath(p.at("path").get<std::string>(),assetRoot(),false));
             return sceneState(*e);
         });
     r.tool("layer_set","Select a layer, change visibility, or replace its local affine transform (3 rows of 4 numbers, last column is translation). Transform changes are undoable.",
@@ -240,11 +244,8 @@ Registry editorTools(SplatEditor* e) {
         object({{"renderer",oneOf({"3dgs","perspective","sort_free"})},{"grid",boolean()},
                {"axes",boolean()},{"splatSize",num(0.01,10)}}),[e](const Json& p){
             auto& s=e->settings;
-            if (p.contains("renderer")) {
-                const auto& renderer=p.at("renderer");
-                s.splatRenderer=renderer=="3dgs"?SPLATRENDERER_3DGS:
-                    renderer=="sort_free"?SPLATRENDERER_SORT_FREE:SPLATRENDERER_PERSPECTIVE_CORRECT;
-            }
+            if (e->cameraStudio->inspect().recording) throw std::runtime_error("Recording in progress.");
+            if (p.contains("renderer")) setRenderer(*e,p.at("renderer").get<std::string>());
             s.showGrid=p.value("grid",s.showGrid);
             s.showAxes=p.value("axes",s.showAxes);
             s.splatSize=p.value("splatSize",s.splatSize);
@@ -254,6 +255,8 @@ Registry editorTools(SplatEditor* e) {
         object({{"maxSide",integer(160,1920)}}),[](const Json& p){return capture(p.value("maxSide",1100));},true);
     editTools(r,e);
     projectTools(r,e);
+    hybridTools(r,e);
+    renderTools(r,e);
     depthTool(r,e);
     selectionTools(r,e);
     cameraTools(r,e);

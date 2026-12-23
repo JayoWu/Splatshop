@@ -55,7 +55,7 @@ $ply = 'E:\CloudPointTest\data\models\truck\point_cloud\iteration_30000\point_cl
 
 ### 工程、图层与选区编辑
 
-启用 GaussianSelector 的版本共有 49 个工具和 5 个只读资源。内置 AI Assistant 与外部 MCP 客户端共用这些工具。内置助手会逐次确认写操作。外部 MCP 客户端获得配对令牌后可直接调用写操作，请只连接可信客户端。
+启用 GaussianSelector 的版本共有 58 个工具和 5 个只读资源。内置 AI Assistant 与外部 MCP 客户端共用这些工具。内置助手会逐次确认写操作。外部 MCP 客户端获得配对令牌后可直接调用写操作，请只连接可信客户端。
 
 默认不允许写文件。启动前将 `SPLATSHOP_MCP_OUTPUT_ROOT` 指向一个已存在的独立输出目录。模型导入仍使用 `SPLATSHOP_MCP_ASSET_ROOT`。以下示例在仓库根目录下启动。
 
@@ -66,7 +66,7 @@ $env:SPLATSHOP_MCP_OUTPUT_ROOT = (New-Item -ItemType Directory -Force -Path .\bu
 
 | 工具 | 参数与行为 |
 |---|---|
-| `scene_save` | `{"path":"truck-v1"}` 将工程写入新目录。保存相机、图层顺序、变换、锁定、显隐、当前图层、静态高斯与资产。OBJ、点云 PLY、TSOG 会打包原始文件，TSOG 同时保存播放状态。原文件缺失或包含不支持的 glTF/GLB 时会报错。 |
+| `scene_save` | `{"path":"truck-v1"}` 将工程写入新目录。保存相机、图层顺序、变换、锁定、显隐、当前图层、静态高斯与资产。OBJ、点云 PLY、TSOG 会打包原始文件，同时保存 OBJ 材质与线框、点径和 TSOG 播放状态。原文件缺失或包含不支持的 glTF/GLB 时会报错。 |
 | `scene_export` | `{"path":"car.ply","id":23,"selectedOnly":true}` 导出世界坐标下的静态高斯。省略 `id` 时合并可见静态高斯图层。默认不限制到选区，跳过已删除行。 |
 | `scene_open` | `{"path":"truck-v1","replace":true}` 从输出根目录打开工程目录或 `scene.json`，兼容原版 `splats/`、`assets/` 布局。读取导入目录内工程时加 `"root":"assets"`。当前场景非空时必须明确传 `replace:true`。成功后清空旧历史，重新查询图层 ID，等待 `loading=false`。 |
 | `layer_create` | 创建并选中空白静态高斯图层，`name` 可选。 |
@@ -121,12 +121,32 @@ $env:SPLATSHOP_MCP_OUTPUT_ROOT = (New-Item -ItemType Directory -Force -Path .\bu
 
 录制时保持单视口和界面可见。读取 `editor_state.camera.studio` 的 `frames`、`totalFrames` 和 `recordingState` 跟踪进度，状态有 `idle`、`recording`、`complete`、`stopped`、`failed`。输出为无声 MJPEG AVI。视频和轨迹共用 `SPLATSHOP_MCP_OUTPUT_ROOT`，不会覆盖已有文件。
 
+### P2 混合场景、测量与渲染
+
+先用 `editor_state` 查图层 ID 和能力。导入、材质、点径和渲染设置需要桌面模式，请先结束交互编辑并关闭 Camera Studio。导入 glTF 和调整材质、点径均可用 `history_step` 撤销或重做。
+
+| 工具 | 示例与行为 |
+|---|---|
+| `scene_import_gltf` | `{"path":"models/truck.glb"}` 在当前场景追加 glTF 或 GLB，按三角形图元分层，返回 `imported` ID 数组。一次撤销移除整批。支持内嵌数据和素材目录内的相对缓冲、纹理路径。暂不支持将这些图层打包进 `scene_save` 工程。 |
+| `pointcloud_settings` | `{"id":7,"pixelSize":5}` 设置未锁定点云的点直径，范围 1–16 个原生像素。 |
+| `mesh_settings` | `{"id":8,"color":[0.2,1,0.4],"wireframe":true,"wireWidth":2,"doubleSided":true}` 修改未锁定的网格。RGB 分量为 0–1，提供颜色会启用纯色。线宽为从边缘向内的 0.5–8 像素。`mode` 可为 `color`、`vertex`、`texture` 或 `uv`，先查看图层的 `hasColors`、`hasTexture` 和 `hasUV`。 |
+| `measure_distance` | `{"start":[0.5,0.5],"end":[0.43,0.52]}` 取两点深度，返回世界坐标、位移向量和欧氏距离。二维坐标默认归一化，原生像素用 `"units":"pixels"`。两个三维数组直接按世界坐标测量。加 `"annotate":true` 在场景中显示测量线。 |
+| `depth_capture` | `{"maxSide":960,"near":6,"far":12}` 返回灰度 PNG、命中像素数和相机深度范围。可省略近远值自动取范围。默认 `source` 为 `measurement`，无测量值时回退到帧缓冲。使用 `framebuffer` 可读取 RaDe 的期望深度。 |
+| `render_multiview` | `{"enabled":true,"pipeline":"shared"}` 打开透视、前、顶和侧四视图。也可选 `independent` 独立渲染各视图。 |
+| `render_core_tail` | `{"k":8,"alphaThreshold":0.08,"opacity":0.75}` 开启 Core-Tail，精确处理的核心高斯数为 1–64，透明度阈值为 0–0.2，核心不透明度为 0–1。 |
+| `render_rade` | `{"mode":"normal"}` 开启 RaDe-GS，可选 `color`、`depth` 或 `normal`，分别查看颜色、期望深度和相机空间法线。 |
+| `render_resolution` | `{"preset":"720p"}` 调整桌面窗口，也支持 `1080p`、`4k` 或 `{"width":1280,"height":720}`。宽 320–4096，高 240–4096。下一帧读取 `splatshop://render/state` 核对实际尺寸。录制尺寸由 `camera_record_settings` 单独控制。 |
+
+- 多视图、Core-Tail 和 RaDe 互斥。启用其中一项会切换到标准 3DGS 并关闭另外两项，传 `{"enabled":false}` 关闭对应模式。透视校正渲染器最多支持 65,536 个 8×8 瓦片。
+- 屏幕测距和深度图与 `depth_pick` 共用单视口坐标约定。深度图无界面叠加，近处为 255，远处为 1，未命中为 0。最长边默认 960，最大 2048。加 `"values":true` 可同时取得相机空间 Z 数组，从左上角逐行排列，未命中为 0，此时最长边默认 96，最大 128。距离单位由模型坐标系决定。
+- 内置助手在发送视口截图或深度图前逐次请求确认。外部 MCP 客户端使用独立的配对权限。
+
 ## 连接和权限
 
 - 默认端点为 `http://127.0.0.1:45678/mcp`。HTTP 使用 JSON 响应和 Bearer 令牌，拒绝携带浏览器 Origin 的请求，GET 不提供事件流。输入限制为 256 KiB。实现参考 [MCP 传输规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)。
 - 首次启动服务会生成本机配对令牌。Windows 存在 `%LOCALAPPDATA%\Splatshop\mcp.token`，Linux 存在 `~/.config/splatshop/mcp.token`。同一用户的桥接脚本会自动读取。不要提交或分享令牌。可以给编辑器和客户端设置相同的 `SPLATSHOP_MCP_TOKEN`，使用 32–256 个字符的高熵令牌。
 - `SPLATSHOP_MCP_PORT` 覆盖默认端口，多个实例各用不同端口。`SPLATSHOP_EXECUTABLE` 可指定编辑器可执行文件。桥接脚本启动程序时使用仓库根目录作为工作目录。
-- 默认不允许通过 MCP 读入模型。要启用，在**启动编辑器之前**设置 `$env:SPLATSHOP_MCP_ASSET_ROOT = 'E:\CloudPointTest\data\models'`。此时可传 `{"path":"truck/point_cloud/iteration_30000/point_cloud.ply"}`。仅使用可信模型。项目目录使用 `scene_open`，可能引用其他文件的 glTF/GLB 仍通过界面打开。
+- 默认不允许通过 MCP 读入模型。要启用，在**启动编辑器之前**设置 `$env:SPLATSHOP_MCP_ASSET_ROOT = 'E:\CloudPointTest\data\models'`。此时可传 `{"path":"truck/point_cloud/iteration_30000/point_cloud.ply"}`。仅使用可信模型。项目目录使用 `scene_open`，glTF/GLB 用 `scene_import_gltf`，模型及外部引用都须位于素材目录内。
 - 获得访问权的客户端可以读取视口、改变当前场景和提交选区。当前工具集不提供任意 Python、Shell、文件覆盖或磁盘文件删除操作。超时后先读状态，避免重复执行写操作。
 
 ## 编译与测试
@@ -136,10 +156,10 @@ cmake -S . -B build -DSPLATSHOP_ENABLE_MCP=ON -DSPLATSHOP_BUILD_MCP_TESTS=ON
 cmake --build build --config Release --parallel 5 --target SplatEditor mcp_tests
 ctest --test-dir build -C Release -R mcp --output-on-failure
 .\build\Release\SplatEditor.exe --mcp-catalog
-python -B tests/mcp/editor_smoke.py $ply --editing --p1
+python -B tests/mcp/editor_smoke.py $ply --editing --p1 --p2
 ```
 
-最后一行会打开独立测试窗口，使用临时端口和令牌，测试结束后关闭该测试进程。可在 PLY 后、`--editing` 前追加 TSOG、OBJ 和点云样例路径。`--editing` 验证工程、图层、选区和拾取的 15 个工具，需要启用 GaussianSelector。`--p1` 验证 17 个选择、绘制、配准和相机工具，包括完整录制与提前停止。报告、截图及 `truck-p1.avi` 位于 `build/mcp-results/`。测试需要 GPU 及原版 Truck，未随仓库附带。
+最后一行会打开独立测试窗口，使用临时端口和令牌，测试结束后关闭该测试进程。可在 PLY 后、`--editing` 前追加 TSOG、OBJ 和点云样例路径。`--editing` 验证工程、图层、选区和拾取的 15 个工具，需要启用 GaussianSelector。`--p1` 验证 17 个选择、绘制、配准和相机工具，包括完整录制与提前停止。`--p2` 将 Truck 复制到临时素材目录，另生成带纹理的 glTF、双图层 GLB 和单点 PLY，验证 9 个混合场景、测量和渲染工具。报告 `validation.json`、深度图 `truck-depth.png`、截图及 `truck-p1.avi` 位于 `build/mcp-results/`。测试需要 GPU 及原版 Truck，未随仓库附带。
 
 默认构建从 [cpp-httplib 0.28.0](https://github.com/yhirose/cpp-httplib/tree/v0.28.0) 下载单头文件并校验 SHA-256。离线环境可设置 `-DSPLATSHOP_HTTPLIB_DIR=包含httplib.h的目录`。同时关闭 `SPLATSHOP_ENABLE_MCP` 和 `SPLATSHOP_BUILD_MCP_TESTS` 即可省略此依赖。
 

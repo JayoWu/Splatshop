@@ -46,7 +46,8 @@ void importSceneAsset(SplatEditor& editor, const std::filesystem::path& path) {
 	editor.setSelectedNode(nodes.front().get());
 }
 
-std::vector<std::shared_ptr<SceneNode>> readSceneLayers(const std::filesystem::path& path) {
+std::vector<std::shared_ptr<SceneNode>> readSceneLayers(const std::filesystem::path& path,
+                                                       const std::filesystem::path& gltfRoot) {
 	const auto extension = path.extension().string();
 	const auto utf8Name = path.filename().u8string();
 	const std::string name(utf8Name.begin(), utf8Name.end());
@@ -80,7 +81,7 @@ std::vector<std::shared_ptr<SceneNode>> readSceneLayers(const std::filesystem::p
 			if (!glb.colors.empty()) mesh->material.mode = MATERIAL_MODE_VERTEXCOLOR;
 			if (!glb.texture.empty()) mesh->setTexture(glb.textureSize, glb.texture.data());
 			nodes.push_back(mesh);
-		});
+		}, gltfRoot);
 	} else {
 		throw std::runtime_error("Unsupported asset format");
 	}

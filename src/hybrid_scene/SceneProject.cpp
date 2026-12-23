@@ -1,5 +1,6 @@
 #include "SceneImport.h"
 #include "hybrid_scene/GeometryIO.h"
+#include "hybrid_scene/MeshStyle.h"
 #include "SplatEditor.h"
 #include "tsog/TsogSceneNode.h"
 #include <fstream>
@@ -60,6 +61,11 @@ Node loadEntry(const fs::path& root,const json& item,bool asset,bool replace) {
                 p.setRate(number(item.at("rate"),4));
                 p.seek(number(item.at("seconds")));
                 p.setPlaying(item.at("playing"));
+            }
+            if (auto mesh=std::dynamic_pointer_cast<SNTriangles>(node); mesh && item.contains("material")) {
+                hybrid_scene::MeshStyle style(*mesh);
+                style.patch(*mesh,item.at("material"));
+                style.apply(*mesh);
             }
             if (auto points=std::dynamic_pointer_cast<SNPoints>(node))
                 points->manager.data.pixelSize=std::clamp(item.value("pixelSize",2),1,16);

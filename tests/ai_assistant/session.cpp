@@ -27,6 +27,10 @@ int main(int argc, char** argv) try {
         ++captures;
         return Json{{"_image",{{"type","image"},{"mimeType","image/jpeg"},{"data","YWJj"}}}};
     },true);
+    tools.tool("depth_capture","Get depth PNG",schema,[&](const Json&) {
+        ++captures;
+        return Json{{"_image",{{"type","image"},{"mimeType","image/png"},{"data","ZGVm"}}}};
+    },true);
     assistant::Session s(std::move(tools));
     auto wait = [&] {
         auto deadline = std::chrono::steady_clock::now() + 8s;
@@ -63,7 +67,12 @@ int main(int argc, char** argv) try {
             s.decide(true);
             check(s.hideForCapture(), "Assistant must be hidden during capture");
             wait();
-            check(!s.busy() && captures == 1 && reads == 3 && s.transcript.back().text == "success", s.status);
+            check(s.needsApproval() && s.proposal().at("name") == "depth_capture" && captures==1,
+                  "Depth sharing requires its own consent");
+            s.decide(true);
+            check(s.hideForCapture(), "Assistant must be hidden during depth capture");
+            wait();
+            check(!s.busy() && captures == 2 && reads == 3 && s.transcript.back().text == "success", s.status);
         }
     }
     std::cout << "Session, pipe, MCP registry, consent, cancellation and image delivery passed\n";

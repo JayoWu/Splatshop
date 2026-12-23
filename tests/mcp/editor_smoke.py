@@ -64,7 +64,7 @@ def wait_for(read, ready, seconds=60):
         time.sleep(0.1)
 
 
-def exercise(c, truck, output=None, editing=False, p1=False):
+def exercise(c, truck, output=None, editing=False, p1=False, p2=False):
     setup = c.rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
                                  "clientInfo": {"name": "truck-test", "version": "1"}})
     c.rpc("notifications/initialized", notify=True)
@@ -104,6 +104,10 @@ def exercise(c, truck, output=None, editing=False, p1=False):
     c.call("camera_set", yaw=config["yaw"])
     assert not c.read("camera/state")["studio"]["open"]
     print("Camera Studio keyframes and playback passed", flush=True)
+    names = [t["name"] for t in tools]
+    if p2:
+        from p2_checks import exercise_p2
+        p2_report = exercise_p2(c, OUT, layer, names, wait_for)
     boxes = []
     for item in [config["min"] + config["max"], *config["includeBoxes"]]:
         boxes.append({"center": [(a+b)/2 for a,b in zip(item[:3], item[3:])],
@@ -152,9 +156,11 @@ def exercise(c, truck, output=None, editing=False, p1=False):
         assert applied["applied"] and applied["sceneSelected"] > 0
         selection["applied"] = applied["sceneSelected"]
         c.call("history_step", action="undo")
-    report = {"selector": selection, "tools": [t["name"] for t in tools], "resources": [r["uri"] for r in resources],
+    report = {"selector": selection, "tools": names, "resources": [r["uri"] for r in resources],
               "total": layer["count"], "selected": counts, "vertices": result["vertices"],
               "triangles": result["triangles"], "inputLayers": [x["kind"] for x in initial["scene"]["layers"]]}
+    if p2:
+        report["p2"] = p2_report
     if p1:
         from p1_checks import exercise_p1
         report["p1"] = exercise_p1(c, output, OUT, layer, boxes, report["tools"], wait_for)
@@ -170,6 +176,7 @@ def main():
     parser.add_argument("extra", nargs="*", type=Path, help="Optional TSOG, point cloud or mesh fixtures")
     parser.add_argument("--editing", action="store_true", help="Also test the 15 editing and depth tools")
     parser.add_argument("--p1", action="store_true", help="Test the 17 selection, paint, alignment and camera tools")
+    parser.add_argument("--p2", action="store_true", help="Test 9 hybrid, measurement, depth and render tools")
     args = parser.parse_args()
     truck = args.truck.resolve(strict=True)
     with socket.socket() as sock:
@@ -181,7 +188,10 @@ def main():
                SPLATSHOP_MCP_TOKEN=secrets.token_hex(32), SPLATSHOP_MCP_ASSET_ROOT=str(truck.parent))
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="editing-", dir=OUT) as tmp, (OUT / "editor.log").open("w") as log:
-        if args.editing or args.p1:
+        if args.p2:
+            from p2_checks import make_assets
+            env["SPLATSHOP_MCP_ASSET_ROOT"] = str(make_assets(Path(tmp), truck))
+        if args.editing or args.p1 or args.p2:
             env["SPLATSHOP_MCP_OUTPUT_ROOT"] = tmp
         app = subprocess.Popen([str(exe), "--mcp", *[str(x.resolve(strict=True)) for x in args.extra]],
                                cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
@@ -194,7 +204,7 @@ def main():
             wait_for(listening, bool, 100)
             with subprocess.Popen([sys.executable, str(BRIDGE), "--no-launch"], cwd=ROOT, env=env,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
-                exercise(Client(proc), truck, Path(tmp), args.editing, args.p1)
+                exercise(Client(proc), truck, Path(tmp), args.editing, args.p1, args.p2)
                 proc.stdin.close()
                 assert proc.wait(timeout=5) == 0
         finally:

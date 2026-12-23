@@ -20,5 +20,6 @@ struct GLB {
 
 struct GLBLoader {
 	static GLB load(const std::filesystem::path& path);
-	static void load(const std::filesystem::path& path, const std::function<void(GLB)>& onMeshParsed);
+	static void load(const std::filesystem::path& path, const std::function<void(GLB)>& onMeshParsed,
+	                 const std::filesystem::path& allowedRoot = {});
 };

@@ -327,6 +327,8 @@ struct TriangleMaterial{
 	vec4 color = vec4{1.0f, 0.0f, 0.0f, 1.0f};
 	int mode = MATERIAL_MODE_COLOR;
 	bool doubleSided = false;
+	bool wireframe = false;
+	float wireWidth = 1.5f;
 	Texture texture;
 	vec2 uv_offset = {0.0f, 0.0f};
 	vec2 uv_scale = {1.0f, 1.0f};

@@ -1,4 +1,5 @@
 """P0 editor checks. Run via editor_smoke.py --editing against a disposable instance."""
+from collections import Counter
 import json
 import math
 import shutil
@@ -21,6 +22,25 @@ def first_row(path, count, degree):
         assert sum(s.startswith("property float ") for s in header) == values
         assert path.stat().st_size == file.tell() + 4 * count * values
         return struct.unpack(f"<{values}f", file.read(4*values))
+
+
+def check_copied_rows(original, copy, degree):
+    # The CUDA filter allocates destination indices with atomicAdd. The first
+    # row can change, and valid Gaussians may have zero higher-order SH terms.
+    stride = 4 * (17 + 3 * ((degree+1)**2-1))
+
+    def rows(path):
+        with path.open("rb") as file:
+            for line in file:
+                if line.strip() == b"end_header":
+                    break
+            while row := file.read(stride):
+                assert len(row) == stride
+                yield row
+
+    counts = Counter(rows(original))
+    counts.subtract(rows(copy))
+    assert not any(counts.values()), "Duplicate must preserve every Gaussian and its SH coefficients"
 
 
 def exercise_edits(c, root, layer, names, wait_for):
@@ -85,8 +105,8 @@ def exercise_edits(c, root, layer, names, wait_for):
     assert export("unscaled.ply", id=key, selectedOnly=True) == before
     copied = c.call("selection_duplicate", name="Truck selection", id=key)
     assert copied["count"] == applied and copied["shDegree"] == 3
-    sample = export("copied.ply", id=copied["id"])
-    assert any(abs(v) > 1e-8 for v in sample[9:54])
+    export("copied.ply", id=copied["id"])
+    check_copied_rows(root/"initial.ply", root/"copied.ply", 3)
     deleted = c.call("selection_delete", id=key)
     assert deleted["affected"] == applied
     c.call("scene_export", path="empty.ply", id=key, selectedOnly=True, expect_error=True)
@@ -169,7 +189,7 @@ def exercise_edits(c, root, layer, names, wait_for):
     actual = state["scene"]["layers"]
     assert len(actual) == len(expected) and not state["scene"]["undoSteps"]
     for old, new in zip(expected, actual):
-        for field in ("kind", "name", "locked", "visible", "selected", "count", "transform", "shDegree"):
+        for field in ("kind", "name", "locked", "visible", "selected", "count", "transform", "shDegree", "material", "pixelSize"):
             assert old.get(field) == new.get(field), (field, old, new)
     for field in ("radius", "yaw", "pitch", "target"):
         assert state["camera"][field] == original["camera"][field]

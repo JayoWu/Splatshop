@@ -83,7 +83,7 @@ void Session::poll() {
             pending = std::move(*event);
             for (const auto& tool : catalog) {
                 if (tool.at("name") != pending.at("name")) continue;
-                if (tool.at("annotations").value("readOnlyHint",false) && tool.at("name") != "viewport_capture")
+                if (tool.at("annotations").value("readOnlyHint",false) && !isImageCapture(tool.at("name")))
                     dispatch();
                 else
                     status = "Waiting for your approval";

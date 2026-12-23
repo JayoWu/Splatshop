@@ -131,6 +131,20 @@ inline void rasterizeFace(const ScreenVertex& a, const ScreenVertex& b, const Sc
 	float area = edge(ab, ac);
 	if (!isfinite(area) || area == 0.0f || (!material.doubleSided && area < 0.0f)) return;
 
+	// Perspective barycentric numerators are linear in screen coordinates.
+	// Their gradients give pixel distances to the three original edges, so
+	// clipping a triangle does not introduce wireframe diagonals.
+	vec3 edgeThreshold(0.f);
+	if (material.wireframe) {
+		vec3 v0 = a.weights * a.reciprocalW;
+		vec3 dv1 = b.weights * b.reciprocalW - v0;
+		vec3 dv2 = c.weights * c.reciprocalW - v0;
+		vec3 dx = (ac.y * dv1 - ab.y * dv2) / area;
+		vec3 dy = (ab.x * dv2 - ac.x * dv1) / area;
+		vec3 squared = dx * dx + dy * dy;
+		edgeThreshold = vec3(sqrtf(squared.x), sqrtf(squared.y), sqrtf(squared.z)) * material.wireWidth;
+	}
+
 	vec2 viewport(target.width, target.height);
 	vec2 lower = glm::clamp(glm::min(a.position, glm::min(b.position, c.position)), vec2(0), viewport);
 	vec2 upper = glm::clamp(glm::max(a.position, glm::max(b.position, c.position)), vec2(0), viewport);
@@ -151,6 +165,10 @@ inline void rasterizeFace(const ScreenVertex& a, const ScreenVertex& b, const Sc
 		// Reciprocal W is constant for orthographic views. The same formula
 		// therefore yields linear view depth there and perspective-correct Z otherwise.
 		vec3 projected(wa * a.reciprocalW, wb * b.reciprocalW, wc * c.reciprocalW);
+		if (material.wireframe) {
+			vec3 edges = projected.x * a.weights + projected.y * b.weights + projected.z * c.weights;
+			if (glm::all(glm::greaterThan(edges, edgeThreshold))) continue;
+		}
 		vec3 weights = projected / (projected.x + projected.y + projected.z);
 		float depth = glm::dot(weights, vec3(a.depth, b.depth, c.depth));
 		vec3 sourceWeights = weights.x * a.weights + weights.y * b.weights + weights.z * c.weights;

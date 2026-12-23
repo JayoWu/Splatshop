@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <cstdlib>
 #include <limits>
 #include <memory>
 #include <span>
@@ -17,9 +18,23 @@ namespace {
 constexpr auto maxElements = std::numeric_limits<int>::max();
 
 // cgltf passes UTF-8 paths for both the document and its external buffers.
-cgltf_result readFile(const cgltf_memory_options*, const cgltf_file_options*, const char* path,
+cgltf_result readFile(const cgltf_memory_options*, const cgltf_file_options* options, const char* path,
                       cgltf_size* size, void** data) {
-	std::ifstream file(std::filesystem::u8path(path), std::ios::binary | std::ios::ate);
+	namespace fs = std::filesystem;
+	fs::path input;
+	try {
+		input = fs::u8path(path);
+		if (options && options->user_data) {
+			// cgltf has already decoded URI escapes. Check the actual path at
+			// every open, including external buffers, textures and symlinks.
+			const auto& root = *static_cast<const fs::path*>(options->user_data);
+			input = fs::canonical(input);
+			auto relative = input.lexically_relative(root);
+			if (relative.empty() || *relative.begin() == ".." || !fs::is_regular_file(input))
+				return cgltf_result_file_not_found;
+		}
+	} catch (const std::exception&) { return cgltf_result_io_error; }
+	std::ifstream file(input, std::ios::binary | std::ios::ate);
 	if (!file) return cgltf_result_file_not_found;
 	auto length = static_cast<std::streamoff>(file.tellg());
 	if (length <= 0 || *size > static_cast<size_t>(length)) return cgltf_result_data_too_short;
@@ -46,7 +61,17 @@ void decodeImage(GLB& mesh, const uint8_t* bytes, size_t size) {
 	mesh.texture.assign(pixels.get(), pixels.get() + size_t(width) * height * 4);
 }
 
-void loadImage(GLB& mesh, const cgltf_image& image, const std::filesystem::path& folder) {
+void checkLocalUri(const char* value) {
+	if (!value || std::string_view(value).starts_with("data:")) return;
+	std::string uri(value);
+	uri.resize(cgltf_decode_uri(uri.data()));
+	require(!uri.empty() && uri.find('\0') == std::string::npos && uri.find(':') == std::string::npos &&
+	        uri.front() != '/' && uri.front() != '\\' && !std::filesystem::u8path(uri).has_root_path(),
+	        "Expected a relative glTF resource path");
+}
+
+void loadImage(GLB& mesh, const cgltf_image& image, const std::filesystem::path& folder,
+               const cgltf_file_options& files) {
 	if (image.buffer_view) {
 		decodeImage(mesh, cgltf_buffer_view_data(image.buffer_view), image.buffer_view->size);
 		return;
@@ -68,7 +93,7 @@ void loadImage(GLB& mesh, const cgltf_image& image, const std::filesystem::path&
 		require(uri.find("://") == std::string::npos, "External glTF texture must be a local file");
 		uri.resize(cgltf_decode_uri(uri.data()));
 		auto path = (folder / std::filesystem::u8path(uri)).u8string();
-		require(readFile(nullptr, nullptr, reinterpret_cast<const char*>(path.c_str()), &size, &raw) == cgltf_result_success,
+		require(readFile(nullptr, &files, reinterpret_cast<const char*>(path.c_str()), &size, &raw) == cgltf_result_success,
 		        "Could not read glTF texture file");
 	}
 	std::unique_ptr<void, decltype(&std::free)> storage(raw, &std::free);
@@ -89,7 +114,8 @@ uint32_t colorBytes(glm::vec4 value) {
 	return c.x | (c.y << 8) | (c.z << 16) | (c.w << 24);
 }
 
-GLB decodePrimitive(const cgltf_primitive& primitive, const glm::mat4& world, const std::filesystem::path& folder) {
+GLB decodePrimitive(const cgltf_primitive& primitive, const glm::mat4& world, const std::filesystem::path& folder,
+                    const cgltf_file_options& files) {
 	require(!primitive.has_draco_mesh_compression, "Draco-compressed meshes are unsupported");
 	const auto* positions = cgltf_find_accessor(&primitive, cgltf_attribute_type_position, 0);
 	require(positions && positions->type == cgltf_type_vec3, "glTF triangle mesh needs VEC3 positions");
@@ -107,20 +133,22 @@ GLB decodePrimitive(const cgltf_primitive& primitive, const glm::mat4& world, co
 	const auto* colors = cgltf_find_accessor(&primitive, cgltf_attribute_type_color, 0);
 	require(!colors || colors->type == cgltf_type_vec3 || colors->type == cgltf_type_vec4,
 	        "glTF vertex colors must be VEC3 or VEC4");
-	const cgltf_accessor* uvs = nullptr;
+	// Keep UVs for the editor's UV display even without a base-color texture.
+	const cgltf_accessor* uvs = cgltf_find_accessor(&primitive, cgltf_attribute_type_texcoord, 0);
+	require(!uvs || uvs->type == cgltf_type_vec2, "Invalid glTF texture coordinates");
 	if (texture) {
 		auto uvSet = texture->has_transform && texture->transform.has_texcoord ? texture->transform.texcoord : texture->texcoord;
 		uvs = cgltf_find_accessor(&primitive, cgltf_attribute_type_texcoord, uvSet);
 		require(uvs && uvs->type == cgltf_type_vec2, "Missing glTF base-color texture coordinates");
 		require(texture->texture->image, "Unsupported glTF base-color texture encoding");
-		loadImage(mesh, *texture->texture->image, folder);
+		loadImage(mesh, *texture->texture->image, folder, files);
 	}
 	auto indices = primitive.indices;
 	require(!indices || !indices->is_sparse, "Sparse glTF index accessors are unsupported");
 	const auto count = indices ? indices->count : positions->count;
 	require(count <= maxElements && count % 3 == 0 && count > 0, "Invalid glTF triangle count");
 	mesh.positions.reserve(count);
-	if (texture) mesh.uvs.reserve(count);
+	if (uvs) mesh.uvs.reserve(count);
 	const bool vertexColors = colors || (texture && mesh.baseColor != glm::vec4(1.0f));
 	if (vertexColors) mesh.colors.reserve(count);
 	const bool mirrored = glm::determinant(glm::mat3(world)) < 0.0f;
@@ -138,9 +166,9 @@ GLB decodePrimitive(const cgltf_primitive& primitive, const glm::mat4& world, co
 			auto color = colors ? attribute(*colors, index, cgltf_num_components(colors->type)) : glm::vec4(1.0f);
 			mesh.colors.push_back(colorBytes(mesh.baseColor * color));
 		}
-		if (texture) {
+		if (uvs) {
 			glm::vec2 uv = attribute(*uvs, index, 2);
-			if (texture->has_transform) {
+			if (texture && texture->has_transform) {
 				const auto& t = texture->transform;
 				uv *= glm::vec2(t.scale[0], t.scale[1]);
 				float c = std::cos(t.rotation), s = std::sin(t.rotation);
@@ -153,14 +181,24 @@ GLB decodePrimitive(const cgltf_primitive& primitive, const glm::mat4& world, co
 }
 }
 
-void GLBLoader::load(const std::filesystem::path& path, const std::function<void(GLB)>& onMeshParsed) {
+void GLBLoader::load(const std::filesystem::path& path, const std::function<void(GLB)>& onMeshParsed,
+                     const std::filesystem::path& allowedRoot) {
 	cgltf_options options{};
 	options.file.read = readFile;
+	std::filesystem::path root;
+	if (!allowedRoot.empty()) {
+		root = std::filesystem::canonical(allowedRoot);
+		options.file.user_data = &root;
+	}
 	auto utf8 = path.u8string();
 	auto filename = reinterpret_cast<const char*>(utf8.c_str());
 	cgltf_data* parsed = nullptr;
 	require(cgltf_parse_file(&options, filename, &parsed) == cgltf_result_success, "Invalid glTF document");
 	std::unique_ptr<cgltf_data, decltype(&cgltf_free)> data(parsed, &cgltf_free);
+	if (options.file.user_data) {
+		for (const auto& buffer : std::span(parsed->buffers, parsed->buffers_count)) checkLocalUri(buffer.uri);
+		for (const auto& image : std::span(parsed->images, parsed->images_count)) checkLocalUri(image.uri);
+	}
 	// Check buffer ranges before validating the loaded index streams.
 	require(cgltf_validate(parsed) == cgltf_result_success, "Invalid glTF geometry layout");
 	require(cgltf_load_buffers(&options, parsed, filename) == cgltf_result_success, "Could not read glTF buffers");
@@ -173,7 +211,7 @@ void GLBLoader::load(const std::filesystem::path& path, const std::function<void
 	auto emit = [&](const cgltf_mesh& source, const glm::mat4& world, const char* name) {
 		for (const auto& primitive : std::span(source.primitives, source.primitives_count)) {
 			if (primitive.type != cgltf_primitive_type_triangles) continue;
-			auto mesh = decodePrimitive(primitive, world, path.parent_path());
+			auto mesh = decodePrimitive(primitive, world, path.parent_path(), options.file);
 			if (name) mesh.name = name;
 			onMeshParsed(std::move(mesh));
 			++emitted;

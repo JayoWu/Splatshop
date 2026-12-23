@@ -27,16 +27,17 @@ class Fixture(BaseHTTPRequestHandler):
         assert self.path == "/v1/chat/completions"
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         assert body["model"] == "fixture"
-        assert len(body["tools"]) == 3
+        assert len(body["tools"]) == 4
         # Declined or stopped prompts must not carry over to the next request.
         assert len([m for m in body["messages"] if m["role"] == "user" and isinstance(m["content"], str)]) == 1
-        tools = ["editor_state", "render_set", "viewport_capture"]
+        tools = ["editor_state", "render_set", "viewport_capture", "depth_capture"]
         results = [m for m in body["messages"] if m["role"] == "tool"]
-        if len(results) == 3:
+        if len(results) == 4:
             assert json.loads(results[0]["content"]) == {"layers": 7}
             assert json.loads(results[1]["content"]) == {"grid": False}
-            url = body["messages"][-1]["content"][0]["image_url"]["url"]
-            assert url == "data:image/jpeg;base64,YWJj"
+            urls = [part["image_url"]["url"] for m in body["messages"] if isinstance(m.get("content"), list)
+                    for part in m["content"] if part["type"] == "image_url"]
+            assert urls == ["data:image/jpeg;base64,YWJj", "data:image/png;base64,ZGVm"]
             msg = {"role": "assistant", "content": "success"}
         else:
             name = tools[len(results)]

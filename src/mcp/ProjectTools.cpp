@@ -181,7 +181,8 @@ Json saveProject(SplatEditor& e,const Json& p) {
                 item["seconds"]=t.seconds(); item["rate"]=t.rate();
                 item["playing"]=t.playing(); item["loop"]=t.loop();
             }
-            if (auto pts=std::dynamic_pointer_cast<SNPoints>(node)) item["pixelSize"]=pts->manager.data.pixelSize;
+            if (state.contains("material")) item["material"]=state.at("material");
+            if (state.contains("pixelSize")) item["pixelSize"]=state.at("pixelSize");
         }
         return item;
     };

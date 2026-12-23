@@ -18,5 +18,11 @@ void selectionTools(Registry&, SplatEditor*);
 void cameraTools(Registry&, SplatEditor*);
 std::filesystem::path resolveFile(const Json& p, bool writing, bool allowDirectory=false);
 void setLayerTransform(SplatEditor& e, const std::shared_ptr<SceneNode>& layer, const glm::mat4& matrix);
+Json renderState(SplatEditor& e);
+void setRenderer(SplatEditor& e,const std::string& renderer);
+void hybridTools(Registry&, SplatEditor*);
+void renderTools(Registry&, SplatEditor*);
+std::filesystem::path assetRoot();
+std::filesystem::path assetPath(const std::string& input,const std::filesystem::path& root,bool gltf);
 void depthTool(Registry& registry, SplatEditor* editor);
 } // namespace splat_mcp

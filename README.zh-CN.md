@@ -6,9 +6,9 @@ Splatshop 是一款基于 CUDA 的高斯模型编辑器，可用来清理重建�
 
 原项目发表于 *Computer Graphics Forum* 2025，作者为 Markus Schütz、Christoph Peters、Florian Hahlbohm、Elmar Eisemann、Marcus Magnor 和 Michael Wimmer。[原论文](https://doi.org/10.1111/cgf.70214) · [英文版引用与致谢](README.md#acknowledgements)
 
-Windows 版可从顶部 **AI Assistant** 打开独立助手，选择 Codex 登录、OpenAI API Key 或自定义 Base URL，用中文控制编辑器。每次修改场景或发送视口截图前都需要确认。[配置、权限与示例](docs/ai_assistant/usage.md#中文指南)
+Windows 版可从顶部 **AI Assistant** 打开独立助手，选择 Codex 登录、OpenAI API Key 或自定义 Base URL，用中文控制编辑器。每次修改场景、发送视口截图或深度图前都需要确认。[配置、权限与示例](docs/ai_assistant/usage.md#中文指南)
 
-通过 **Dev → MCP / Agent control → Start local MCP**，Agent 可以读取当前场景、拾取深度、管理图层、用笔刷或几何范围选择高斯、绘制与调色、三点配准、操作 GaussianSelector 和 Mesh Proxy、编辑相机关键帧及控制 TSOG 播放。配置输出目录后还可以保存和打开工程及相机轨迹、导出 PLY 和录制 AVI。[MCP 接入、权限与示例](docs/mcp/usage.md)
+通过 **Dev → MCP / Agent control → Start local MCP**，Agent 可以读取当前场景、拾取深度、管理图层、用笔刷或几何范围选择高斯、绘制与调色、三点配准、操作 GaussianSelector 和 Mesh Proxy、编辑相机关键帧及控制 TSOG 播放。还可导入 glTF/GLB、调整点径与网格材质、显示线框、测距、读取深度图、调整窗口分辨率，并切换四视图、Core-Tail 和 RaDe-GS。配置输出目录后还可以保存和打开工程及相机轨迹、导出 PLY 和录制 AVI。[MCP 接入、权限与示例](docs/mcp/usage.md)
 
 ## 编译与启动
 
