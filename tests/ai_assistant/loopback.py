@@ -27,22 +27,40 @@ class Fixture(BaseHTTPRequestHandler):
         assert self.path == "/v1/chat/completions"
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         assert body["model"] == "fixture"
-        assert len(body["tools"]) == 4
+        prompt = [m["content"] for m in body["messages"]
+                  if m["role"] == "user" and isinstance(m.get("content"), str)][-1]
+        if prompt in ("chat", "all"):
+            if prompt == "chat":
+                assert "tools" not in body
+            else:
+                assert len(body["tools"]) == 10
+            self.send({"choices": [{"message": {"role": "assistant", "content": "mode ok"}}]})
+            return
+        names = {t["function"]["name"] for t in body["tools"]}
+        assert names == {"editor_state", "find_editor_tools", "call_editor_tool"}, names
         # Declined or stopped prompts must not carry over to the next request.
         assert len([m for m in body["messages"] if m["role"] == "user" and isinstance(m["content"], str)]) == 1
-        tools = ["editor_state", "render_set", "viewport_capture", "depth_capture"]
+        calls = [
+            ("editor_state", {}),
+            ("find_editor_tools", {"group": "render"}),
+            ("call_editor_tool", {"name": "render_set", "arguments": {}}),
+            ("find_editor_tools", {"group": "depth_capture_measure"}),
+            ("call_editor_tool", {"name": "viewport_capture", "arguments": {}}),
+            ("call_editor_tool", {"name": "depth_capture", "arguments": {}})]
         results = [m for m in body["messages"] if m["role"] == "tool"]
-        if len(results) == 4:
+        if len(results) == len(calls):
             assert json.loads(results[0]["content"]) == {"layers": 7}
-            assert json.loads(results[1]["content"]) == {"grid": False}
+            assert [t["name"] for t in json.loads(results[1]["content"])] == ["render_set"]
+            assert json.loads(results[2]["content"]) == {"grid": False}
+            assert {t["name"] for t in json.loads(results[3]["content"])} == {"viewport_capture","depth_capture"}
             urls = [part["image_url"]["url"] for m in body["messages"] if isinstance(m.get("content"), list)
                     for part in m["content"] if part["type"] == "image_url"]
             assert urls == ["data:image/jpeg;base64,YWJj", "data:image/png;base64,ZGVm"]
             msg = {"role": "assistant", "content": "success"}
         else:
-            name = tools[len(results)]
-            msg = {"role": "assistant", "content": None, "tool_calls": [{"id": name,
-                   "type": "function", "function": {"name": name, "arguments": "{}"}}]}
+            name, args = calls[len(results)]
+            msg = {"role": "assistant", "content": None, "tool_calls": [{"id": f"call_{len(results)}",
+                   "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}
         self.send({"choices": [{"message": msg}]})
 
 

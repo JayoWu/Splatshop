@@ -1,13 +1,23 @@
 #include "Session.h"
 
 namespace assistant {
-Session::Session(splat_mcp::Registry tools)
-    : registry(std::move(tools)), catalog(registry.catalog().at("tools")) {}
+Session::Session(splat_mcp::Registry tools) : registry(std::move(tools)) {
+    auto snapshot = registry.catalog();
+    for (auto& tool : snapshot.at("tools")) {
+        auto name = tool.at("name").get<std::string>();
+        names.push_back(name);
+        catalog[name] = std::move(tool);
+    }
+}
 
 void Session::start(Json request) {
     if (active) return;
+    disclosed.clear();
+    chatOnly = request.at("action") != "chat" || request.value("toolMode","auto") == "chat";
     if (request.at("action") == "chat") {
-        request["tools"] = catalog;
+        // The local worker asks for schemas by name. Only those schemas can
+        // reach the model, and only described calls may reach the editor.
+        request["toolNames"] = chatOnly ? Json::array() : names;
         auto& history = request["messages"] = Json::array();
         // Replay only complete pairs. A rejected or stopped request must not be
         // interpreted as another outstanding instruction on the next turn.
@@ -79,17 +89,26 @@ void Session::poll() {
         auto event = runner.next();
         if (!event) return;
         const auto& kind = event->at("event");
-        if (kind == "tool") {
-            pending = std::move(*event);
-            for (const auto& tool : catalog) {
-                if (tool.at("name") != pending.at("name")) continue;
-                if (tool.at("annotations").value("readOnlyHint",false) && !isImageCapture(tool.at("name")))
-                    dispatch();
-                else
-                    status = "Waiting for your approval";
-                return;
+        if (kind == "describe") {
+            const auto& requested = event->at("names");
+            if (chatOnly || !requested.is_array() || requested.size() > names.size())
+                throw std::invalid_argument("Invalid schema request");
+            Json definitions = Json::array();
+            for (const auto& item : requested) {
+                auto name = item.get<std::string>();
+                definitions.push_back(catalog.at(name));
+                disclosed.insert(name);
             }
-            throw std::invalid_argument("Unknown tool");
+            runner.respond({{"definitions",std::move(definitions)}});
+        } else if (kind == "tool") {
+            auto name = event->at("name").get<std::string>();
+            if (!disclosed.contains(name)) throw std::invalid_argument("Tool not loaded");
+            const auto& tool = catalog.at(name);
+            pending = std::move(*event);
+            if (tool.at("annotations").value("readOnlyHint",false) && !isImageCapture(tool.at("name")))
+                dispatch();
+            else
+                status = "Waiting for your approval";
         } else if (kind == "connected") {
             models = event->at("models").get<std::vector<std::string>>();
             finish(event->at("status").get<std::string>());

@@ -8,6 +8,10 @@ if(WIN32 AND SPLATSHOP_ENABLE_MCP AND SPLATSHOP_ENABLE_AI_ASSISTANT)
         COMPILE_DEFINITIONS SPLATSHOP_ENABLE_AI_ASSISTANT=1)
 endif()
 if(SPLATSHOP_BUILD_MCP_TESTS AND SPLATSHOP_ENABLE_AI_ASSISTANT)
+    add_executable(assistant_prompt_tests tests/ai_assistant/prompt.cpp
+        libs/imgui/imgui.cpp libs/imgui/imgui_draw.cpp libs/imgui/imgui_widgets.cpp libs/imgui/imgui_tables.cpp)
+    target_include_directories(assistant_prompt_tests PRIVATE src libs/imgui)
+    add_test(NAME assistant_prompt COMMAND assistant_prompt_tests)
     find_package(Python3 3.10 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         add_test(NAME assistant_providers COMMAND "${Python3_EXECUTABLE}" -B

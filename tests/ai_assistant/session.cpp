@@ -31,6 +31,10 @@ int main(int argc, char** argv) try {
         ++captures;
         return Json{{"_image",{{"type","image"},{"mimeType","image/png"},{"data","ZGVm"}}}};
     },true);
+    for (auto name : {"layer_merge","layer_lock","scene_save","scene_export","selection_state","camera_set"})
+        tools.tool(name,"Unrelated tool",schema,[](const Json&)->Json {
+            throw std::runtime_error("Unrelated tool executed");
+        });
     assistant::Session s(std::move(tools));
     auto wait = [&] {
         auto deadline = std::chrono::steady_clock::now() + 8s;
@@ -75,7 +79,15 @@ int main(int argc, char** argv) try {
             check(!s.busy() && captures == 2 && reads == 3 && s.transcript.back().text == "success", s.status);
         }
     }
-    std::cout << "Session, pipe, MCP registry, consent, cancellation and image delivery passed\n";
+    for (auto mode : {"chat","all"}) {
+        request["toolMode"] = mode;
+        s.transcript.push_back({"user",mode});
+        s.start(request);
+        wait();
+        check(!s.busy() && s.transcript.back().text == "mode ok", s.status);
+    }
+    check(edits == 1 && captures == 2 && reads == 3, "Tool mode leaked an operation");
+    std::cout << "Session, schema lookup, modes, consent, cancellation and image delivery passed\n";
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

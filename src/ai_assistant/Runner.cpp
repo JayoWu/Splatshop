@@ -149,7 +149,7 @@ void Runner::run(Json request) {
                 complete = kind == "answer" || kind == "error" || kind == "connected";
                 std::unique_lock lock(mutex);
                 events.push_back(std::move(event));
-                if (kind == "tool") {
+                if (kind == "tool" || kind == "describe") {
                     wake.wait(lock, [&]{ return cancelled || reply.has_value(); });
                     if (cancelled) break;
                     auto data = std::move(*reply);

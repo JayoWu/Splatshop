@@ -1,5 +1,6 @@
 #pragma once
 #include "Runner.h"
+#include <set>
 #include <vector>
 
 namespace assistant {
@@ -29,7 +30,9 @@ private:
     void dispatch();
     void finish(std::string message, bool error = false);
     splat_mcp::Registry registry;
-    Json catalog, pending;
+    Json catalog = Json::object(), names = Json::array(), pending;
+    std::set<std::string> disclosed;
+    bool chatOnly = false;
     bool active = false, approved = false;
     Runner runner;
 };

@@ -1,0 +1,166 @@
+"""Select editor schemas locally. No network, model call or MCP execution during routing."""
+import json
+import re
+
+from providers import ProviderError
+
+
+# Groups describe capabilities, never grant permissions. Intersect them with
+# the running editor's names (some builds omit GaussianSelector, for example).
+GROUPS = {
+    "projects": "scene_import scene_import_gltf scene_open scene_save scene_export",
+    "layers": "layer_set layer_create layer_delete layer_rename layer_duplicate layer_merge layer_lock history_step",
+    "selection": "selection_state select_rectangle select_brush select_sphere select_box depth_pick",
+    "edit_selection": "selection_clear selection_invert selection_restore selection_transform selection_duplicate selection_delete",
+    "color_alignment": "paint_color color_correction align_three_points",
+    "gaussian_selector": "selector_preview selector_state selector_finish",
+    "mesh_proxy": "mesh_proxy_state mesh_proxy_boxes mesh_proxy_build mesh_proxy_preview mesh_proxy_finish",
+    "camera": "camera_set camera_fov camera_studio camera_keyframes camera_keyframe_update camera_keyframe_delete",
+    "paths_video": "camera_studio camera_path_load camera_path_save camera_record_settings camera_record",
+    "mesh_points_tsog": "mesh_settings pointcloud_settings tsog_playback",
+    "render": "render_set render_core_tail render_multiview render_rade render_resolution",
+    "depth_capture_measure": "viewport_capture depth_capture depth_pick measure_distance",
+}
+
+# Shortcuts keep common requests at zero discovery round trips. The model can
+# still discover any other registered action, including future additions.
+HINTS = (
+    (r"截图|截屏|视口图|screenshot|viewport image", "viewport_capture"),
+    (r"深度图|depth map|depth image", "depth_capture"),
+    (r"测距|测量|距离|distance|measure", "measure_distance depth_pick"),
+    (r"拾取|深度值|三维坐标|pick depth|depth pick", "depth_pick"),
+    (r"撤销|重做|undo|redo", "history_step"),
+    (r"坐标轴|网格线|网格和|网格与|地网|背景网格|关闭网格|显示网格|grid|axes|渲染器|renderer", "render_set"),
+    (r"分辨率|窗口尺寸|resolution|720p|1080p|\b4k\b", "render_resolution"),
+    (r"多视|四视|multi[- ]?view", "render_multiview"),
+    (r"法线|rade|normal map", "render_rade"),
+    (r"core[- ]?tail", "render_core_tail"),
+    (r"tsog|4dgs|暂停播放|播放速度", "tsog_playback"),
+    (r"点径|点大小|点云|point cloud", "pointcloud_settings"),
+    (r"材质|线框|贴图|wireframe|material", "mesh_settings"),
+    (r"gltf|glb", "scene_import_gltf"),
+    (r"导出|export", "scene_export"),
+    (r"导入|import|\.ply|\.obj", "scene_import"),
+    (r"保存工程|保存场景|save project|save scene", "scene_save"),
+    (r"打开工程|打开场景|open project|open scene", "scene_open"),
+    (r"视场|视角大小|fov", "camera_fov"),
+    (r"关键帧|keyframe", "camera_studio camera_keyframes camera_keyframe_update camera_keyframe_delete"),
+    (r"轨迹|相机路径|camera path", "camera_studio camera_path_save camera_path_load camera_keyframes"),
+    (r"录制|录像|record|\.avi", "camera_studio camera_record_settings camera_record"),
+    (r"相机|镜头|对准|视角|拉近|拉远|camera|zoom|frame (the )?select", "camera_set"),
+    (r"代理|包围盒|proxy|bounding box", "mesh_proxy_state mesh_proxy_boxes mesh_proxy_build mesh_proxy_preview mesh_proxy_finish"),
+    (r"前景|背景种子|智能选择|gaussian.?selector|foreground", "selector_preview selector_state selector_finish"),
+    (r"框选|矩形|rectangle", "select_rectangle select_box selection_state"),
+    (r"笔刷|刷选|brush", "select_brush selection_state"),
+    (r"球选|球形|sphere", "select_sphere selection_state"),
+    (r"选区|选中.*高斯|selection", "selection_state"),
+    (r"反选|invert", "selection_invert"),
+    (r"清空选|取消选择|clear selection", "selection_clear"),
+    (r"移动|平移|旋转|缩放|transform|rotate|move", "selection_transform layer_set"),
+    (r"删除|移除|delete|remove", "layer_delete selection_delete"),
+    (r"恢复|还原|restore", "selection_restore history_step"),
+    (r"复制|duplicate|copy", "layer_duplicate selection_duplicate"),
+    (r"新建.*层|创建.*层|new layer|create layer", "layer_create"),
+    (r"重命名|改名|rename", "layer_rename"),
+    (r"锁定|解锁|lock layer", "layer_lock"),
+    (r"合并|merge", "layer_merge"),
+    (r"隐藏|可见|显示.*层|hide|visibility|show layer", "layer_set"),
+    (r"调色|亮度|饱和度|对比度|color correction|brightness", "color_correction"),
+    (r"涂|染色|颜色|paint|recolor", "paint_color selection_state"),
+    (r"配准|对齐|align", "align_three_points"),
+)
+
+MAX_DIRECT = 8
+FIND = "find_editor_tools"
+CALL = "call_editor_tool"
+
+
+def helper(name, description, properties):
+    return {"name": name, "description": description,
+            "inputSchema": {"type": "object", "properties": properties,
+                            "required": list(properties), "additionalProperties": False}}
+
+
+def hints(text):
+    text = text.casefold()
+    yield from re.findall(r"[a-z]+(?:_[a-z]+)+", text)
+    for pattern, names in HINTS:
+        if re.search(pattern, text):
+            yield from names.split()
+
+
+class ToolRouter:
+    def __init__(self, names, describe):
+        self.available = set(names)
+        self.describe = describe
+        self.direct = set()
+        self.discovered = set()
+        self.groups = {}
+        self.cache = {}
+
+    def definitions(self, names):
+        missing = [name for name in names if name not in self.cache]
+        if missing:
+            definitions = self.describe(missing)
+            if [t["name"] for t in definitions] != missing:
+                raise ProviderError("Editor returned unexpected tool definitions.")
+            self.cache.update(zip(missing, definitions))
+        return [self.cache[name] for name in names]
+
+    def prepare(self, messages, mode):
+        if mode == "chat" or not self.available:
+            return []
+        if mode == "all" or len(self.available) <= MAX_DIRECT:
+            self.direct = self.available.copy()
+            return self.definitions(sorted(self.direct))
+
+        self.direct = {"editor_state"} & self.available
+        # Use the previous user request only for an otherwise ambiguous follow-up.
+        requests = [m["content"] for m in messages if m["role"] == "user"]
+        for text in reversed(requests[-2:]):
+            for name in hints(text):
+                if name in self.available:
+                    self.direct.add(name)
+                if len(self.direct) >= MAX_DIRECT:
+                    break
+            if self.direct - {"editor_state"}:
+                break
+
+        remaining = self.available - self.direct
+        other = remaining.copy()
+        for group, members in GROUPS.items():
+            matches = [name for name in members.split() if name in remaining]
+            if matches:
+                self.groups[group] = matches
+                other.difference_update(matches)
+        if other:
+            self.groups["other"] = sorted(other)
+        return [*self.definitions(sorted(self.direct)),
+                helper(FIND, "Look up extra editor tools by group. Returns exact names and input schemas. "
+                       "Use only if the directly available tools do not cover the request.",
+                       {"group": {"type": "string", "enum": list(self.groups)}}),
+                helper(CALL, "Run an editor tool returned by find_editor_tools. Pass its exact name and argument object.",
+                       {"name": {"type": "string"}, "arguments": {"type": "object", "additionalProperties": True}})]
+
+    def call(self, name, args, execute):
+        if not isinstance(name, str) or not isinstance(args, dict):
+            raise ProviderError("Invalid tool call.")
+        if name == FIND and self.groups:
+            group = args.get("group")
+            if not isinstance(group, str) or group not in self.groups or set(args) != {"group"}:
+                raise ProviderError("Invalid editor tool group.")
+            names = self.groups[group]
+            definitions = self.definitions(names)
+            self.discovered.update(names)
+            text = json.dumps([{"name": t["name"], "description": t["description"], "inputSchema": t["inputSchema"]}
+                               for t in definitions], ensure_ascii=False, separators=(",", ":"))
+            return {"content": [{"type": "text", "text": text}]}
+        if name == CALL and self.groups:
+            target, arguments = args.get("name"), args.get("arguments")
+            if (set(args) != {"name", "arguments"} or not isinstance(target, str) or
+                    target not in self.discovered or not isinstance(arguments, dict)):
+                raise ProviderError("Only discovered editor tools can be called by name.")
+            return execute(target, arguments)
+        if name not in self.direct:
+            raise ProviderError("The requested tool is unavailable in this mode.")
+        return execute(name, args)

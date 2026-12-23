@@ -1,4 +1,5 @@
 #include "Assistant.h"
+#include "Prompt.h"
 #include "Session.h"
 #include "mcp/Tools.h"
 #include "imgui.h"
@@ -21,6 +22,9 @@ char model[3][192] = {"", "gpt-4.1-mini", ""};
 char keys[3][512]{};
 char base[1024] = "http://127.0.0.1:11434/v1";
 char prompt[8192]{};
+constexpr const char* toolModes[] = {"auto", "chat", "all"};
+int toolMode = 0;
+bool focusPrompt = false, showSettings = true;
 size_t displayed = 0;
 
 void clearKey(int index) {
@@ -32,12 +36,12 @@ void clearConnection() {
     session->transcript.clear();
     session->models.clear();
     session->status.clear();
-    prompt[0] = 0;
     displayed = 0;
 }
 
 void start(const char* action) {
     Json data = {{"provider",ids[provider]}, {"action",action}, {"model",model[provider]}};
+    data["toolMode"] = toolModes[toolMode];
     if (provider != Codex) data["key"] = keys[provider];
     if (provider == Custom) {
         data["base"] = base;
@@ -97,19 +101,33 @@ void settings() {
     ImGui::PopID();
 }
 
+constexpr float inputHeight = 64.f;
+
 void chat() {
-    float reserved = session->needsApproval() ? 210.f : session->busy() ? 44.f : 120.f;
+    float reserved = session->needsApproval() ? 200.f :
+        inputHeight + ImGui::GetFrameHeightWithSpacing() + ImGui::GetTextLineHeightWithSpacing() + 10.f;
     float height = std::max(70.f, ImGui::GetContentRegionAvail().y - reserved);
     ImGui::BeginChild("##conversation",{0,height},true);
     if (session->transcript.empty()) {
-        ImGui::TextColored(blue,"Ask about your scene");
-        ImGui::TextWrapped("Read-only tools can send scene details to the selected provider. Changes and viewport images require approval.");
+        const bool chatOnly = toolMode == 1;
+        ImGui::TextColored(blue,"%s",chatOnly ? "Chat only" : "Ask about your scene");
+        ImGui::TextWrapped("%s",chatOnly ? "Editor tools are off. Previous messages are still included." :
+            "Scene details can be shared with your provider. Edits, screenshots and depth images need approval.");
         ImGui::Spacing();
         ImGui::TextDisabled("Try a prompt");
         if (!session->busy()) {
-            if (ImGui::Button("Inspect scene")) std::snprintf(prompt,sizeof(prompt),"List the loaded layers and their counts.");
-            ImGui::SameLine();
-            if (ImGui::Button("Frame selection")) std::snprintf(prompt,sizeof(prompt),"Frame the selected layer with the camera.");
+            auto example = [](const char* label, const char* text) {
+                if (ImGui::Button(label)) {
+                    std::snprintf(prompt,sizeof(prompt),"%s",text);
+                    focusPrompt = true;
+                }
+            };
+            if (chatOnly) example("Explain Mesh Proxy","What does Mesh Proxy do?");
+            else {
+                example("Inspect scene","List the loaded layers and their counts.");
+                ImGui::SameLine();
+                example("Frame selection","Frame the selected layer with the camera.");
+            }
         }
     }
     for (const auto& line : session->transcript) {
@@ -144,26 +162,41 @@ void actions() {
         ImGui::SameLine();
         if (ImGui::Button("Reject")) session->decide(false);
         ImGui::SameLine();
-    }
-    if (session->busy()) {
         if (ImGui::Button("Stop")) session->cancel();
         return;
     }
-    bool submit = ImGui::InputTextMultiline("##prompt",prompt,sizeof(prompt),{-1,64},
-                                             ImGuiInputTextFlags_EnterReturnsTrue);
-    if ((ImGui::Button("Send",{90,0}) || submit) && std::string_view(prompt).find_first_not_of(" \t\r\n") != std::string_view::npos) {
+    if (focusPrompt) {
+        ImGui::SetKeyboardFocusHere();
+        focusPrompt = false;
+    }
+    bool submit = promptInput(prompt,sizeof(prompt),inputHeight,session->busy());
+    if (session->busy()) {
+        if (ImGui::Button("Stop",{76,0})) session->cancel();
+        ImGui::SameLine();
+        ImGui::TextDisabled("Draft your next message");
+        return;
+    }
+    if ((ImGui::Button("Send",{76,0}) || submit) && hasMessage(prompt)) {
         session->transcript.push_back({"user",prompt});
         prompt[0] = 0;
+        showSettings = false;
         start("chat");
+        return;
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("Ctrl+Enter to send");
+    ImGui::SetNextItemWidth(132);
+    ImGui::Combo("##tools",&toolMode,"Auto tools\0Chat only\0All tools\0");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Auto loads relevant tools on demand.\nChat only disables editor access.\nAll sends every tool definition.");
     ImGui::SameLine();
-    if (ImGui::Button("Clear") && !session->busy()) {
+    if (ImGui::Button("Clear")) {
         session->transcript.clear();
         displayed = 0;
         prompt[0] = 0;
+        session->status.clear();
+        focusPrompt = true;
     }
+    ImGui::TextDisabled("Enter to send   /   Shift+Enter for a new line");
 }
 } // namespace
 
@@ -183,6 +216,7 @@ void setup(SplatEditor& editor) {
 bool visible() { return open; }
 void toggle() {
     open = !open;
+    focusPrompt = open;
     if (!open && session->busy()) session->cancel();
 }
 
@@ -201,8 +235,12 @@ void panel() {
     ImGui::PushStyleColor(ImGuiCol_ChildBg,{0.042f,0.054f,0.073f,1.f});
     if (font) ImGui::PushFont(font);
     if (ImGui::Begin("AI Assistant",&open,ImGuiWindowFlags_NoCollapse)) {
-        if (!session->busy()) settings();
-        else ImGui::TextColored(blue,"%s   /   %s",names[provider],model[provider][0] ? model[provider] : "Default");
+        if (!session->busy()) {
+            if (ImGui::Button(showSettings ? "Hide settings" : "Settings")) showSettings = !showSettings;
+            ImGui::SameLine();
+        }
+        ImGui::TextColored(blue,"%s   /   %s",names[provider],model[provider][0] ? model[provider] : "Default");
+        if (showSettings && !session->busy()) settings();
         if (!session->status.empty()) {
             ImGui::PushTextWrapPos(0.f);
             ImGui::TextColored(session->busy() ? amber : blue,"%s",session->status.c_str());

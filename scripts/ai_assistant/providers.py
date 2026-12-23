@@ -117,7 +117,8 @@ class ApiProvider:
         tools = [dict(t, type="function", strict=False) for t in specs]
         for _ in range(16):
             reply = self.request("/responses", {"model": self.model, "instructions": instructions,
-                "input": items, "tools": tools, "store": False, "include": ["reasoning.encrypted_content"]})
+                "input": items, **({"tools": tools} if tools else {}),
+                "store": False, "include": ["reasoning.encrypted_content"]})
             if reply.get("status") not in (None, "completed"):
                 raise ProviderError("Response incomplete. Check the model and API limits.")
             output = reply["output"]
@@ -139,7 +140,8 @@ class ApiProvider:
         items = [{"role": "system", "content": instructions}, *messages]
         tools = [{"type": "function", "function": spec} for spec in specs]
         for _ in range(16):
-            reply = self.request("/chat/completions", {"model": self.model, "messages": items, "tools": tools})
+            reply = self.request("/chat/completions", {"model": self.model, "messages": items,
+                                 **({"tools": tools} if tools else {})})
             msg = reply["choices"][0]["message"]
             calls = msg.get("tool_calls", [])
             if not calls:
