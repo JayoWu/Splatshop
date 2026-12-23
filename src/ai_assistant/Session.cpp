@@ -42,15 +42,33 @@ void Session::start(Json request) {
 }
 
 void Session::finish(std::string message, bool error) {
+    if (!streaming.empty()) {
+        transcript.push_back({"partial",std::move(streaming)});
+        streaming.clear();
+    }
     active = approved = false;
     pending = nullptr;
     status = std::move(message);
-    if (error) transcript.push_back({"error", status});
+    if (error) {
+        runner.stop();
+        transcript.push_back({"error", status});
+    }
 }
 
 void Session::cancel() {
     runner.stop();
     finish("Stopped. Previous operations are kept.");
+}
+
+void Session::disconnect() {
+    if (active) cancel();
+    else runner.stop();
+}
+
+void Session::clear() {
+    disconnect();
+    transcript.clear();
+    status.clear();
 }
 
 void Session::decide(bool allow) {
@@ -101,6 +119,7 @@ void Session::poll() {
             }
             runner.respond({{"definitions",std::move(definitions)}});
         } else if (kind == "tool") {
+            streaming.clear();
             auto name = event->at("name").get<std::string>();
             if (!disclosed.contains(name)) throw std::invalid_argument("Tool not loaded");
             const auto& tool = catalog.at(name);
@@ -112,7 +131,12 @@ void Session::poll() {
         } else if (kind == "connected") {
             models = event->at("models").get<std::vector<std::string>>();
             finish(event->at("status").get<std::string>());
+        } else if (kind == "delta") {
+            if (event->value("reset",false)) streaming.clear();
+            streaming += event->at("text").get_ref<const std::string&>();
+            status = "Receiving reply...";
         } else if (kind == "answer") {
+            streaming.clear();
             transcript.push_back({"assistant", event->at("text").get<std::string>()});
             finish("Ready");
         } else if (kind == "progress") {
@@ -121,7 +145,6 @@ void Session::poll() {
             finish(event->at("text").get<std::string>(), true);
         } else throw std::invalid_argument("Unknown event");
     } catch (...) {
-        runner.stop();
         finish("Could not process an assistant request.", true);
     }
 }

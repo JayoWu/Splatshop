@@ -4,10 +4,55 @@ import os
 import subprocess
 import sys
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 class Fixture(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def stream(self, prompt, messages):
+        if prompt == "first":
+            self.server.first_socket = self.connection
+        if prompt == "second":
+            assert self.connection is self.server.first_socket
+            assert messages[-2] == {"role": "assistant", "content": "first reply"}
+        if prompt == "recovered":
+            assert self.connection is not self.server.first_socket
+            assert "cut" not in [m.get("content") for m in messages]
+        if prompt == "fresh":
+            assert len(messages) == 2 and messages[0]["role"] == "system"
+
+        def chunk(piece, finish=None):
+            data = {"choices": [{"delta": {"content": piece}, "finish_reason": finish}]}
+            return ("data: " + json.dumps(data) + "\r\n\r\n").encode()
+
+        start = chunk(prompt)
+        end = b"" if prompt == "cut" else chunk(" reply", "stop") + b"data: [DONE]\n\n"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        chunked = prompt == "first"
+        if chunked:
+            self.send_header("Transfer-Encoding", "chunked")
+        else:
+            self.send_header("Content-Length", str(len(start) + len(end)))
+        self.end_headers()
+        def write(data):
+            if chunked:
+                data = f"{len(data):x}\r\n".encode() + data + b"\r\n"
+            self.wfile.write(data)
+        write(start[:12])
+        write(start[12:])
+        self.wfile.flush()
+        if end:
+            time.sleep(.3 if prompt in ("first", "cancel-stream") else .02)
+            try:
+                write(end)
+                if chunked:
+                    write(b"")
+            except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+                assert prompt == "cancel-stream"
+
     def send(self, payload):
         if self.headers.get("Authorization") != "Bearer fixture-only":
             self.send_error(401)
@@ -27,8 +72,11 @@ class Fixture(BaseHTTPRequestHandler):
         assert self.path == "/v1/chat/completions"
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         assert body["model"] == "fixture"
+        assert body["stream"] is True
         prompt = [m["content"] for m in body["messages"]
                   if m["role"] == "user" and isinstance(m.get("content"), str)][-1]
+        if prompt in ("first", "second", "cut", "recovered", "cancel-stream", "fresh"):
+            return self.stream(prompt, body["messages"])
         if prompt in ("chat", "all"):
             if prompt == "chat":
                 assert "tools" not in body
@@ -65,7 +113,7 @@ class Fixture(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    with HTTPServer(("127.0.0.1", 0), Fixture) as server:
+    with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             env = dict(os.environ, OPENAI_API_KEY="never-send-this", SPLATSHOP_PYTHON=sys.executable)

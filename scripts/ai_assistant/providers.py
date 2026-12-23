@@ -2,11 +2,11 @@
 import http.client
 import json
 import os
+import select
+import socket
 from urllib.parse import urlsplit
 
-
-class ProviderError(Exception):
-    """Messages are safe to show in the editor."""
+from streaming import MAX_BYTES, ProviderError, chat_stream, responses_stream
 
 
 def endpoint(base):
@@ -59,6 +59,9 @@ class ApiProvider:
         if not official and request["provider"] != "custom":
             raise ProviderError("Unknown provider.")
         self.responses = official or request.get("protocol") == "responses"
+        self.connection = None
+        self.stream = True
+        self.custom = not official
         self.url = endpoint("https://api.openai.com/v1" if official else request["base"])
         # Never forward the official key, even as a fallback, to a custom URL.
         self.key = request.get("key", "").strip()
@@ -73,30 +76,66 @@ class ApiProvider:
         return self
 
     def __exit__(self, *_):
+        self.close_connection()
         self.key = ""
+
+    def close_connection(self):
+        if self.connection:
+            self.connection.close()
+            self.connection = None
 
     def request(self, suffix, body=None):
         scheme, host, port, path = self.url
         cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
-        conn = cls(host, port, timeout=90)
-        headers = {"Accept": "application/json", "Content-Type": "application/json"}
+        # A server can time out an idle keep-alive socket between prompts.
+        # Discard it before sending. Never replay an accepted POST on failure.
+        if self.connection and self.connection.sock is not None:
+            sock = self.connection.sock
+            if isinstance(sock, socket.socket) and select.select([sock], [], [], 0)[0]:
+                self.close_connection()
+        if not self.connection:
+            self.connection = cls(host, port, timeout=90)
+        conn = self.connection
+        streaming = body is not None and self.stream
+        headers = {"Accept": "text/event-stream, application/json" if streaming else "application/json",
+                   "Content-Type": "application/json"}
         if self.key:
             headers["Authorization"] = "Bearer " + self.key
         try:
-            payload = None if body is None else json.dumps(body, allow_nan=False).encode()
+            payload = None if body is None else json.dumps(
+                dict(body, stream=True) if streaming else body, allow_nan=False).encode()
             conn.request("GET" if body is None else "POST", path + suffix, payload, headers)
             res = conn.getresponse()
             if res.status != 200:
+                # Some compatible endpoints explicitly reject the stream option.
+                # Only retry this pre-generation validation error, once.
+                if self.custom and streaming and res.status in (400, 422):
+                    reason = res.read(4096).lower()
+                    if b"stream" in reason and any(x in reason for x in
+                            (b"unsupported", b"not supported", b"unknown parameter", b"not permitted")):
+                        self.close_connection()
+                        self.stream = False
+                        return self.request(suffix, body)
                 detail = {400: "Check model and tool support.", 401: "Check the key.",
                           403: "Access denied.", 404: "Check Base URL and model.",
                           429: "Check quota or retry later."}.get(res.status, "Check the service.")
                 raise ProviderError(f"HTTP {res.status}. {detail}")
-            raw = res.read(8 * 1024 * 1024 + 1)
-            if len(raw) > 8 * 1024 * 1024:
+            mime = res.getheader("Content-Type", "")
+            if isinstance(mime, str) and mime.split(";")[0].strip().lower() == "text/event-stream":
+                reader = responses_stream if self.responses else chat_stream
+                result = reader(res, self.emit)
+                if res.will_close:
+                    self.close_connection()
+                elif not res.isclosed() and len(res.read(MAX_BYTES + 1)) > MAX_BYTES:
+                    raise ProviderError("Model response is too large.")
+                return result
+            raw = res.read(MAX_BYTES + 1)
+            if len(raw) > MAX_BYTES:
                 raise ProviderError("Model response is too large.")
             return json.loads(raw)
-        finally:
-            conn.close()
+        except Exception:
+            self.close_connection()
+            raise
 
     def connect(self, _login):
         data = self.request("/models")

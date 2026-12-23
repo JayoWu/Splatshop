@@ -15,6 +15,8 @@ public:
     explicit Session(splat_mcp::Registry tools);
     void start(Json request);
     void cancel();
+    void disconnect();
+    void clear();
     void poll();
     void decide(bool allow);
     bool busy() const { return active; }
@@ -22,6 +24,7 @@ public:
     bool hideForCapture() const { return approved && isImageCapture(pending.at("name")); }
     const Json& proposal() const { return pending; }
     std::string status;
+    std::string streaming;
     std::vector<std::string> models;
     struct Line { std::string role, text; };
     std::vector<Line> transcript;

@@ -90,10 +90,15 @@ struct Child {
 };
 } // namespace
 
-void Runner::start(Json request) {
-    stop();
-    cancelled = false;
-    thread = std::thread(&Runner::run, this, std::move(request));
+void Runner::start(Json data) {
+    std::lock_guard lock(mutex);
+    data["persistent"] = true;
+    request = std::move(data);
+    if (!thread.joinable()) {
+        cancelled = false;
+        thread = std::thread(&Runner::run, this);
+    }
+    wake.notify_one();
 }
 
 void Runner::stop() {
@@ -105,6 +110,7 @@ void Runner::stop() {
     wake.notify_one();
     if (thread.joinable()) thread.join();
     events.clear();
+    request.reset();
     reply.reset();
 }
 
@@ -122,7 +128,7 @@ void Runner::respond(Json response) {
     wake.notify_one();
 }
 
-void Runner::run(Json request) {
+void Runner::run() {
     Child child;
     try {
         child.launch();
@@ -131,12 +137,20 @@ void Runner::run(Json request) {
             if (cancelled) return;
             job = child.group.value;
         }
-        child.write(request);
-        request.clear();
         std::string pending;
         char buffer[8192];
-        bool complete = false;
-        while (!complete) {
+        bool idle = true;
+        for (;;) {
+            if (idle) {
+                std::unique_lock lock(mutex);
+                wake.wait(lock, [&]{ return cancelled || request.has_value(); });
+                if (cancelled) break;
+                auto data = std::move(*request);
+                request.reset();
+                lock.unlock();
+                child.write(data);
+                idle = false;
+            }
             DWORD bytes = 0;
             require(ReadFile(child.output.value, buffer, sizeof(buffer), &bytes, nullptr) && bytes,
                     "Assistant worker exited. Check Python 3.10+ and scripts/ai_assistant.");
@@ -146,8 +160,15 @@ void Runner::run(Json request) {
                 auto event = splat_mcp::parseMessage(pending.substr(0, end));
                 pending.erase(0, end + 1);
                 auto kind = event.at("event").get<std::string>();
-                complete = kind == "answer" || kind == "error" || kind == "connected";
+                idle = kind == "answer" || kind == "error" || kind == "connected";
                 std::unique_lock lock(mutex);
+                // Merge chunks that arrive between frames without crossing a
+                // message boundary, an approval request, or a terminal event.
+                if (kind == "delta" && !event.value("reset",false) && !events.empty()
+                        && events.back().at("event") == "delta") {
+                    events.back().at("text").get_ref<std::string&>() += event.at("text").get_ref<const std::string&>();
+                    continue;
+                }
                 events.push_back(std::move(event));
                 if (kind == "tool" || kind == "describe") {
                     wake.wait(lock, [&]{ return cancelled || reply.has_value(); });
@@ -156,6 +177,10 @@ void Runner::run(Json request) {
                     reply.reset();
                     lock.unlock();
                     child.write(data);
+                }
+                if (idle) {
+                    require(pending.empty(), "Unexpected data after assistant response.");
+                    break;
                 }
             }
         }

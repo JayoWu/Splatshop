@@ -1,10 +1,12 @@
-"""One private, UTF-8 JSON-lines session per request. No listening port."""
+"""A private, serial UTF-8 JSON-lines session. No listening port."""
+from contextlib import ExitStack
 import json
 import sys
 
 from providers import ApiProvider, ProviderError
 from codex_client import Codex
 from tool_router import ToolRouter
+from streaming import MAX_TEXT
 
 
 INSTRUCTIONS = """You are Splatshop's 3D scene assistant. Reply concisely in the user's language.
@@ -73,7 +75,7 @@ def chat(provider, request):
     instructions = INSTRUCTIONS if tools else CHAT_ONLY
     if router.groups:
         instructions += ("\nUse direct tools first. For missing capabilities, use find_editor_tools "
-                         "on the relevant group, then call_editor_tool with the returned name and arguments. "
+                         "on the relevant group this turn, then call_editor_tool with the returned name and arguments. "
                          "Do not enumerate groups or search for tools already available.")
     emit("progress", text=f"Waiting for model...  {len(router.direct)} of {len(names)} editor tools loaded."
          if tools else "Waiting for model...  Chat only.")
@@ -81,30 +83,50 @@ def chat(provider, request):
                          lambda name, args: router.call(name, args, session.call))
 
 
-def run(request):
+def run(request, provider):
     action = request["action"]
-    if request["provider"] == "codex":
-        provider = Codex(request, emit)
+    if action in ("connect", "login"):
+        models, status = provider.connect(action == "login")
+        models = [m for m in models if isinstance(m, str) and m.isprintable()
+                  and 0 < len(m.encode("utf-8")) < 192 and "##" not in m]
+        emit("connected", models=models[:300], status=status)
+    elif action == "chat":
+        reply = chat(provider, request)
+        if not reply.strip():
+            raise ProviderError("No text response. Check the model or tool support.")
+        emit("answer", text=reply[:MAX_TEXT])
     else:
-        provider = ApiProvider(request, emit)
-    with provider:
-        if action in ("connect", "login"):
-            models, status = provider.connect(action == "login")
-            models = [m for m in models if isinstance(m, str) and m.isprintable()
-                      and 0 < len(m.encode("utf-8")) < 192 and "##" not in m]
-            emit("connected", models=models[:300], status=status)
-        elif action == "chat":
-            reply = chat(provider, request)
-            if not reply.strip():
-                raise ProviderError("No text response. Check the model or tool support.")
-            emit("answer", text=reply[:32000])
-        else:
-            raise ProviderError("Unknown request.")
+        raise ProviderError("Unknown request.")
+
+
+def serve():
+    # Older editors only understand terminal replies and close after one request.
+    request = receive()
+    persistent = request.get("persistent", False)
+
+    def notify(kind, **fields):
+        if persistent or kind != "delta":
+            emit(kind, **fields)
+
+    with ExitStack() as stack:
+        current = None
+        while True:
+            identity = tuple(request.get(k) for k in ("provider", "base", "protocol", "key", "model", "toolMode"))
+            if identity != current:
+                stack.close()
+                cls = Codex if request["provider"] == "codex" else ApiProvider
+                provider = stack.enter_context(cls(request, notify))
+                current = identity
+            run(request, provider)
+            if not persistent:
+                return
+            request.clear()
+            request = receive()
 
 
 if __name__ == "__main__":
     try:
-        run(receive())
+        serve()
     except ProviderError as exc:
         emit("error", text=str(exc))
     except (TimeoutError, OSError):

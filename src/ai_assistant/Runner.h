@@ -10,7 +10,7 @@
 namespace assistant {
 using splat_mcp::Json;
 
-// One worker per turn. The I/O thread can only exchange messages, never touch the editor.
+// One private worker per connection. The I/O thread never touches the editor.
 class Runner {
 public:
     ~Runner() { stop(); }
@@ -19,12 +19,12 @@ public:
     std::optional<Json> next();
     void respond(Json response);
 private:
-    void run(Json request);
+    void run();
     std::mutex mutex;
     std::condition_variable wake;
     std::thread thread;
     std::deque<Json> events;
-    std::optional<Json> reply;
+    std::optional<Json> request, reply;
     bool cancelled = false;
     void* job = nullptr;
 };

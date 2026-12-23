@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 import webbrowser
 
 from providers import ProviderError, content
+from streaming import Preview, MAX_TEXT
 
 
 class Codex:
@@ -20,6 +21,8 @@ class Codex:
         self.events = queue.Queue()
         self.next_id = 0
         self.process = None
+        self.thread_id = self.turn_id = None
+        self.thread_options = self.history = None
 
     def __enter__(self):
         exe = shutil.which(os.getenv("SPLATSHOP_CODEX") or "codex")
@@ -79,6 +82,9 @@ class Codex:
                 self.send({"id": msg["id"], "error": {"code": -32601, "message": "Unsupported"}})
                 continue
             params = msg["params"]
+            if params.get("threadId") != self.thread_id or params.get("turnId") != self.turn_id:
+                self.send({"id": msg["id"], "error": {"code": -32602, "message": "Inactive turn"}})
+                continue
             result = call(params["tool"], params["arguments"])
             text, images = content(result)
             items = [{"type": "inputText", "text": text}]
@@ -123,9 +129,7 @@ class Codex:
         models.sort(key=lambda m: not m.get("isDefault"))
         return [m.get("model") or m["id"] for m in models], "Signed in with ChatGPT"
 
-    def chat(self, instructions, messages, tools, call):
-        if not self.signed_in():
-            raise ProviderError("Sign in with ChatGPT first.")
+    def begin_turn(self, instructions, messages, tools):
         params = {"ephemeral": True, "isolatedDynamicTools": True, "environments": [],
                   "baseInstructions": "You assist users in a 3D scene editor.",
                   "developerInstructions": instructions,
@@ -133,25 +137,57 @@ class Codex:
                                         inputSchema=t["inputSchema"]) for t in tools]}
         if self.model:
             params["model"] = self.model
-        thread = self.rpc("thread/start", params)
-        if thread.get("isolatedDynamicTools") is not True:
-            raise ProviderError("Codex CLI does not confirm tool isolation. Update Codex CLI.")
+        # A Codex thread binds its tool schemas at creation. Reuse it only if
+        # the editor still has the exact same completed history and tool scope.
+        reuse = self.thread_id and self.thread_options == params and self.history == messages[:-1]
         text = messages[-1]["content"]
-        if len(messages) > 1:
-            text = ("Earlier conversation (context only):\n" + json.dumps(messages[:-1], ensure_ascii=False)
-                    + "\nCurrent user request:\n" + text)
-        self.rpc("turn/start", {"threadId": thread["thread"]["id"],
-                               "input": [{"type": "text", "text": text}]})
+        if not reuse:
+            if self.thread_id:
+                self.rpc("thread/unsubscribe", {"threadId": self.thread_id})
+                self.thread_id = None
+            thread = self.rpc("thread/start", params)
+            if thread.get("isolatedDynamicTools") is not True or thread["thread"].get("ephemeral") is False:
+                raise ProviderError("Codex CLI does not confirm tool isolation. Update Codex CLI.")
+            self.thread_id = thread["thread"]["id"]
+            self.thread_options = params
+            if len(messages) > 1:
+                text = ("Earlier conversation (context only):\n" + json.dumps(messages[:-1], ensure_ascii=False)
+                        + "\nCurrent user request:\n" + text)
+        self.history = None
+        started = self.rpc("turn/start", {"threadId": self.thread_id,
+                           "input": [{"type": "text", "text": text}]})
+        self.turn_id = started["turn"]["id"]
+
+    def chat(self, instructions, messages, tools, call):
+        if not self.signed_in():
+            raise ProviderError("Sign in with ChatGPT first.")
+        self.begin_turn(instructions, messages, tools)
         answer = ""
+        item_id = preview = None
         deadline = time.monotonic() + 300
         while True:
             msg = self.receive(deadline, call)
             params = msg.get("params", {})
-            if msg.get("method") == "item/completed":
+            method = msg.get("method")
+            if params.get("threadId") != self.thread_id:
+                continue
+            if method == "turn/completed":
+                if params["turn"]["id"] != self.turn_id:
+                    continue
+                self.turn_id = None
+                if params["turn"]["status"] != "completed":
+                    raise ProviderError("Codex did not complete. Check login, model and usage limits.")
+                self.history = [*messages, {"role": "assistant", "content": answer[:MAX_TEXT]}]
+                return answer
+            if params.get("turnId") != self.turn_id:
+                continue
+            if method == "item/agentMessage/delta":
+                if params["itemId"] != item_id:
+                    item_id = params["itemId"]
+                    preview = Preview(self.emit)
+                    answer = ""
+                preview.append(params["delta"])
+            elif method == "item/completed":
                 item = params["item"]
                 if item["type"] == "agentMessage":
                     answer = item["text"]
-            if msg.get("method") == "turn/completed":
-                if params["turn"]["status"] != "completed":
-                    raise ProviderError("Codex did not complete. Check login, model and usage limits.")
-                return answer

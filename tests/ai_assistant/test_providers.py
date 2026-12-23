@@ -185,14 +185,135 @@ class RouterTests(unittest.TestCase):
         fetch.side_effect = self.describe
         client = Codex({}, MagicMock())
         client.signed_in = lambda: True
-        client.rpc = MagicMock(side_effect=[{"thread": {"id": "t"}, "isolatedDynamicTools": True}, {}])
+        client.rpc = MagicMock(side_effect=[{"thread": {"id": "t"}, "isolatedDynamicTools": True},
+                                            {"turn": {"id": "u"}}])
         client.receive = MagicMock(side_effect=[
-            {"method": "item/completed", "params": {"item": {"type": "agentMessage", "text": "ok"}}},
-            {"method": "turn/completed", "params": {"turn": {"status": "completed"}}}])
+            {"method": "item/completed", "params": {"threadId": "t", "turnId": "u",
+                                                     "item": {"type": "agentMessage", "text": "ok"}}},
+            {"method": "turn/completed", "params": {"threadId": "t", "turn": {"id": "u", "status": "completed"}}}])
         self.assertEqual(chat(client, {"messages": [{"role": "user", "content": "暂停 TSOG"}],
                                        "toolNames": list(self.catalog)}), "ok")
         tools = client.rpc.call_args_list[0].args[1]["dynamicTools"]
         self.assertEqual({t["name"] for t in tools}, {"editor_state", "tsog_playback", FIND, CALL})
+
+
+
+class StreamingTests(unittest.TestCase):
+    @staticmethod
+    def response(events):
+        import io
+        data = b": heartbeat\r\n\r\n" + b"".join(
+            b"data: " + json.dumps(event, ensure_ascii=False).encode() + b"\r\n\r\n" for event in events)
+        response = io.BytesIO(data + b"data: [DONE]\r\n\r\n")
+        response.status = 200
+        response.will_close = False
+        response.isclosed = lambda: False
+        response.getheader = lambda *_: "text/event-stream; charset=utf-8"
+        return response
+
+    @patch("http.client.HTTPSConnection")
+    def test_responses_stream_and_complete_tool_arguments(self, https):
+        conn = https.return_value
+        item = {"type": "function_call", "call_id": "one", "name": "editor_state", "arguments": "{}"}
+        conn.getresponse.side_effect = [
+            self.response([{"type": "response.function_call_arguments.delta", "delta": "{"},
+                           {"type": "response.output_item.done", "output_index": 0, "item": item},
+                           {"type": "response.completed", "response": {"status": "completed"}}]),
+            self.response([{"type": "response.output_text.delta", "delta": x} for x in ("模型", "已加载")] +
+                          [{"type": "response.completed", "response": {"status": "completed", "output": [
+                              {"type": "message", "content": [{"type": "output_text", "text": "模型已加载"}]}]}}])]
+        call = MagicMock(return_value={"content": [{"type": "text", "text": "ok"}]})
+        emit = MagicMock()
+        with ApiProvider({"provider": "openai", "key": "test", "model": "fixture"}, emit) as api:
+            self.assertEqual(api.chat("test", [], TOOLS, call), "模型已加载")
+        self.assertEqual([c.kwargs["text"] for c in emit.call_args_list], ["模型", "已加载"])
+        call.assert_called_once_with("editor_state", {})
+        self.assertEqual(https.call_count, 1)
+        self.assertTrue(json.loads(conn.request.call_args.args[2])["stream"])
+
+    @patch("http.client.HTTPSConnection")
+    def test_no_execution_after_incomplete_response(self, https):
+        call = MagicMock()
+        for kind in ("error", "response.failed", "response.incomplete", "response.output_text.done"):
+            https.return_value.getresponse.return_value = self.response([
+                {"type": "response.output_item.done", "output_index": 0,
+                 "item": {"type": "function_call", "name": "editor_state", "arguments": "{}"}},
+                {"type": kind}])
+            with ApiProvider({"provider": "openai", "key": "test", "model": "fixture"}, None) as api:
+                with self.assertRaises(ProviderError):
+                    api.chat("test", [], TOOLS, call)
+        call.assert_not_called()
+
+    @patch("http.client.HTTPSConnection")
+    def test_interleaved_chat_arguments(self, https):
+        def piece(index, fragment, first=False):
+            part = {"index": index, "function": {"arguments": fragment}}
+            if first:
+                part.update(id=f"call{index}")
+                part["function"]["name"] = "read"
+            return part
+
+        chunks = [{"choices": [{"delta": {"tool_calls": calls}, "finish_reason": reason}]} for calls, reason in [
+            ([piece(1, '{"id":', True), piece(0, '{"id":', True)], None),
+            ([piece(0, '1}'), piece(1, '2}')], "tool_calls")]]
+        conn = https.return_value
+        req = {"provider": "custom", "model": "fixture", "base": "https://fixture.example"}
+        conn.getresponse.side_effect = [self.response(chunks), self.response([
+            {"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}])]
+        call = MagicMock(return_value={"content": []})
+        with ApiProvider(req, None) as api:
+            self.assertEqual(api.chat("test", [], TOOLS, call), "ok")
+        self.assertEqual([c.args for c in call.call_args_list], [("read", {"id": 1}), ("read", {"id": 2})])
+        call.reset_mock()
+        conn.getresponse.side_effect = [self.response(chunks[:1])]
+        with ApiProvider(req, None) as api, self.assertRaises(ProviderError):
+            api.chat("test", [], TOOLS, call)
+        call.assert_not_called()
+
+    @patch("http.client.HTTPSConnection")
+    def test_explicit_stream_rejection_falls_back_once(self, https):
+        conn = https.return_value
+        error = MagicMock(status=400)
+        error.read.return_value = b'{"error":"stream is not supported"}'
+        ok = MagicMock(status=200)
+        ok.read.return_value = b'{"choices":[{"message":{"content":"ok"}}]}'
+        conn.getresponse.side_effect = [error, ok, ok]
+        with ApiProvider({"provider": "custom", "base": "https://fixture.example", "model": "test"}, None) as api:
+            for _ in range(2):
+                self.assertEqual(api.chat("test", [], [], None), "ok")
+        self.assertEqual([json.loads(c.args[2]).get("stream") for c in conn.request.call_args_list],
+                         [True, None, None])
+
+    def test_codex_reuse_and_turn_isolation(self):
+        emit = MagicMock()
+        client = Codex({}, emit)
+        client.signed_in = lambda: True
+        def thread(name):
+            return {"thread": {"id": name, "ephemeral": True}, "isolatedDynamicTools": True}
+        client.rpc = MagicMock(side_effect=[thread("a"), {"turn": {"id": "1"}}, {"turn": {"id": "2"}},
+                                            {}, thread("b"), {"turn": {"id": "3"}}])
+        messages = []
+        for tid, turn, tools in [("a", "1", TOOLS), ("a", "2", TOOLS), ("b", "3", [])]:
+            def event(method, **fields):
+                return {"method": method, "params": dict(threadId=tid, turnId=turn, **fields)}
+            client.receive = MagicMock(side_effect=[
+                {"method": "item/agentMessage/delta", "params": {"threadId": "old", "delta": "stale"}},
+                {"method": "turn/completed", "params": {"threadId": tid, "turn": {"id": "old"}}},
+                event("item/agentMessage/delta", itemId="message", delta="Hi"),
+                event("item/agentMessage/delta", itemId="message", delta=turn),
+                event("item/completed", item={"type": "agentMessage", "text": "Hi"+turn}),
+                event("turn/completed", turn={"id": turn, "status": "completed"})])
+            messages.append({"role": "user", "content": turn})
+            answer = client.chat("test", messages, tools, None)
+            self.assertEqual(answer, "Hi"+turn)
+            messages.append({"role": "assistant", "content": answer})
+        calls = client.rpc.call_args_list
+        self.assertEqual([c.args[0] for c in calls], ["thread/start", "turn/start", "turn/start",
+                                                       "thread/unsubscribe", "thread/start", "turn/start"])
+        self.assertEqual(calls[2].args[1]["input"][0]["text"], "2")
+        self.assertIn("Earlier conversation", calls[-1].args[1]["input"][0]["text"])
+        self.assertEqual([c.kwargs["text"] for c in emit.call_args_list], ["Hi","1","Hi","2","Hi","3"])
+        self.assertEqual([c.kwargs["reset"] for c in emit.call_args_list], [True, False]*3)
 
 
 if __name__ == "__main__":

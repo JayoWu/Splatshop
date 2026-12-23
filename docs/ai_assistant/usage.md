@@ -26,7 +26,9 @@ The menu next to **Send** controls which editor tools the model receives on each
 | **Chat only** | Send conversation text without editor tools. Previous messages may still contain scene details. Choose **Clear** first for a fresh conversation. |
 | **All tools** | Send every registered editor tool directly. Useful for models that struggle with grouped discovery. |
 
-The model receives the current prompt, up to five completed exchanges, tool definitions and results. Read-only state may include layer names, bounds, transforms, camera and selection data. **Allow once** authorizes exactly the displayed change or viewport image. Image requests require a vision-capable model. The panel hides for capture. Other viewport overlays may remain visible. **Reject** ends that request. **Stop** interrupts the worker and leaves completed actions in place. **Clear** removes the local conversation. **Forget** clears the typed key for that provider. An environment key remains available to the official provider. Changing a custom URL clears its typed key. No API keys are saved by the panel.
+Replies appear as text arrives. Scroll up to read earlier messages and return to the bottom to follow the reply. **Stop** preserves any partial answer as **Assistant (incomplete)**. The panel excludes interrupted exchanges from later prompts. Compatible endpoints that return a single JSON response display the complete answer at once.
+
+The model receives the current prompt, up to five completed exchanges, tool definitions and results. Read-only state may include layer names, bounds, transforms, camera and selection data. **Allow once** authorizes exactly the displayed change or viewport image. Image requests require a vision-capable model. The panel hides for capture. Other viewport overlays may remain visible. **Reject** ends that request. **Stop** interrupts the worker and leaves completed actions in place. **Clear** removes the local conversation and closes the connection. **Forget** clears the typed key for that provider. An environment key remains available to the official provider. Changing a custom URL clears its typed key. No API keys are saved by the panel.
 
 ## 中文指南
 
@@ -55,6 +57,13 @@ The model receives the current prompt, up to five completed exchanges, tool defi
 
 发送指令会把问题、最近五轮已完成的对话、工具描述和调用结果交给所选服务。只读工具可以自动读取图层名、包围盒、相机、选择状态等。每次写操作、视口截图和深度图请求都需要点 **Allow once**。视口截图会隐藏助手面板，可能包含其他编辑器叠加界面。`depth_capture` 返回场景深度图，可选数值深度。接收图像的模型需要支持视觉输入。**Reject** 拒绝当前请求，**Stop** 停止本轮后续调用，已执行的操作会保留。**Clear** 清空本地对话，**Forget** 清除对应输入框的密钥，环境变量仍由系统管理。更换自定义地址会清除原地址的密钥。助手不会把输入的密钥保存到项目或配置文件。
 
+### 流式输出和连续对话
+
+- 回答随文字到达逐步显示。向上滚动可以阅读历史消息，回到底部后继续自动跟随。点 **Stop** 或遇到断流时，已显示的文字会标为 **Assistant (incomplete)**，后续提问不会带入这条未完成的对话。已经执行的编辑操作会保留。
+- 连续对话复用本地 Python 工作进程。API 服务允许时会复用 HTTP 连接。若自定义服务直接返回完整 JSON，面板会一次性显示回复。服务明确拒绝流式参数时，助手会改用普通请求重试一次。中途断流不会自动重发。
+- Codex 会保留本地 app-server。工具列表和历史一致时复用隔离的临时线程，只发送新问题。切换工具集或最近五轮对话窗口发生滑动时，会重建线程并带入最近的完整问答。
+- 关闭面板、切换模型或工具模式会释放连接，已显示的对话仍保留。更换服务、地址、协议、密钥或点击 **Clear** 会同时清空对话。新请求会按需重新连接。工具调用和图片仍按原有流程逐次确认。
+
 需要保存工程、导出 PLY、保存相机轨迹或录制 AVI 时，启动前请设置独立的输出目录 `SPLATSHOP_MCP_OUTPUT_ROOT`。已有文件不会被覆盖。可用 `depth_pick` 查询当前单视图中的三维坐标。[参数和示例](../mcp/usage.md#工程图层与选区编辑)
 
 ## Implementation and tests
@@ -63,7 +72,7 @@ The panel indexes the registry once. The local worker retrieves schemas by name 
 
 The Windows panel calls the in-process [MCP registry](../mcp/usage.md) on the render thread. External MCP access stays opt-in. The panel needs neither an HTTP listener nor a pairing token. Set `SPLATSHOP_MCP_ASSET_ROOT` for imports and `SPLATSHOP_MCP_OUTPUT_ROOT` to an existing output directory for project saves, PLY exports, camera paths and AVI recordings. Both are opt-in. Existing outputs are never overwritten. The assistant asks for confirmation before each edit, viewport capture or depth image. These prompts govern its own calls only.
 
-Each turn starts a Python worker connected by private pipes. A Windows job object terminates the worker and its Codex child on cancellation. [Codex app-server](https://developers.openai.com/codex/app-server/) manages authentication. It must confirm an ephemeral thread with isolated dynamic tools before a prompt is submitted. Versions without this experimental feature fail closed. The API providers use [function calling](https://developers.openai.com/api/docs/guides/function-calling/) with the same schemas. API keys stay out of command arguments, URLs and diagnostic messages.
+One Python worker serves consecutive turns over private pipes. A Windows job object terminates the worker and its Codex child on cancellation, disconnect or reset. [Codex app-server](https://developers.openai.com/codex/app-server/) manages authentication. It must confirm isolated dynamic tools before receiving a prompt. The client reuses the ephemeral thread only while the tool definitions, instructions and completed history match. Otherwise it unsubscribes and starts a fresh thread on the same server. API providers use HTTP keep-alive and [streamed responses](https://developers.openai.com/api/docs/guides/streaming-responses/). The client waits for complete [function calls](https://developers.openai.com/api/docs/guides/function-calling/) before submitting any operation. API keys stay out of command arguments, URLs and diagnostic messages.
 
 Both `SPLATSHOP_ENABLE_MCP` and `SPLATSHOP_ENABLE_AI_ASSISTANT` default to ON. Disable the latter to omit the Windows panel while retaining MCP. The following tests exercise mocked provider requests and a loopback service with the compiled session and registry. They require no credentials.
 
@@ -72,3 +81,5 @@ cmake -S . -B build -DSPLATSHOP_BUILD_MCP_TESTS=ON
 cmake --build build --config Release --target SplatEditor assistant_tests assistant_prompt_tests mcp_tests
 ctest --test-dir build -C Release -R "assistant_|mcp_protocol" --output-on-failure
 ```
+
+With Codex CLI installed, run `python -B tests/ai_assistant/codex_loopback.py` from the repository root. This optional test uses a temporary Codex home, mocked sign-in and a local Responses endpoint to verify real app-server streaming, thread reuse and tool changes without submitting a live model request.

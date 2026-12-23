@@ -25,7 +25,7 @@ char prompt[8192]{};
 constexpr const char* toolModes[] = {"auto", "chat", "all"};
 int toolMode = 0;
 bool focusPrompt = false, showSettings = true;
-size_t displayed = 0;
+size_t displayed = 0, displayedBytes = 0;
 
 void clearKey(int index) {
     volatile char* p = keys[index];
@@ -33,9 +33,8 @@ void clearKey(int index) {
 }
 
 void clearConnection() {
-    session->transcript.clear();
+    session->clear();
     session->models.clear();
-    session->status.clear();
     displayed = 0;
 }
 
@@ -76,15 +75,18 @@ void settings() {
         }
     }
     ImGui::SetNextItemWidth(session->models.empty() ? -1.f : -86.f);
-    ImGui::InputTextWithHint("##model",provider == Codex ? "Default Codex model" : "Enter model ID",
-                             model[provider],sizeof(model[provider]));
+    if (ImGui::InputTextWithHint("##model",provider == Codex ? "Default Codex model" : "Enter model ID",
+                                 model[provider],sizeof(model[provider])))
+        session->disconnect();
     if (!session->models.empty()) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(-1);
         if (ImGui::BeginCombo("##models","Pick")) {
             for (const auto& m : session->models) {
-                if (ImGui::Selectable(m.c_str(),m == model[provider]))
+                if (ImGui::Selectable(m.c_str(),m == model[provider])) {
+                    session->disconnect();
                     std::snprintf(model[provider],sizeof(model[provider]),"%s",m.c_str());
+                }
             }
             ImGui::EndCombo();
         }
@@ -108,6 +110,7 @@ void chat() {
         inputHeight + ImGui::GetFrameHeightWithSpacing() + ImGui::GetTextLineHeightWithSpacing() + 10.f;
     float height = std::max(70.f, ImGui::GetContentRegionAvail().y - reserved);
     ImGui::BeginChild("##conversation",{0,height},true);
+    const bool following = ImGui::GetScrollMaxY() - ImGui::GetScrollY() <= ImGui::GetTextLineHeightWithSpacing();
     if (session->transcript.empty()) {
         const bool chatOnly = toolMode == 1;
         ImGui::TextColored(blue,"%s",chatOnly ? "Chat only" : "Ask about your scene");
@@ -135,15 +138,24 @@ void chat() {
         if (line.role == "tool") {
             ImGui::TextColored(line.text.ends_with("failed") ? amber : green,"MCP   %s",line.text.c_str());
         } else {
-            ImGui::TextColored(user ? blue : line.role == "error" ? amber : green,
-                               "%s",user ? "You" : line.role == "error" ? "Connection" : "Assistant");
+            bool partial = line.role == "partial";
+            ImGui::TextColored(user ? blue : (line.role == "error" || partial) ? amber : green,
+                               "%s",user ? "You" : partial ? "Assistant (incomplete)" :
+                               line.role == "error" ? "Connection" : "Assistant");
             ImGui::TextWrapped("%s",line.text.c_str());
         }
         ImGui::Spacing();
     }
-    if (displayed != session->transcript.size()) {
-        ImGui::SetScrollHereY(1.f);
+    if (!session->streaming.empty()) {
+        ImGui::TextColored(green,"Assistant");
+        ImGui::TextWrapped("%s",session->streaming.c_str());
+    }
+    if (displayed != session->transcript.size() || displayedBytes != session->streaming.size()) {
+        if (following || (!session->transcript.empty() && session->transcript.back().role == "user"
+                          && displayed != session->transcript.size()))
+            ImGui::SetScrollHereY(1.f);
         displayed = session->transcript.size();
+        displayedBytes = session->streaming.size();
     }
     ImGui::EndChild();
 }
@@ -180,20 +192,21 @@ void actions() {
         session->transcript.push_back({"user",prompt});
         prompt[0] = 0;
         showSettings = false;
+        focusPrompt = true;
         start("chat");
         return;
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(132);
-    ImGui::Combo("##tools",&toolMode,"Auto tools\0Chat only\0All tools\0");
+    if (ImGui::Combo("##tools",&toolMode,"Auto tools\0Chat only\0All tools\0"))
+        session->disconnect();
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Auto loads relevant tools on demand.\nChat only disables editor access.\nAll sends every tool definition.");
     ImGui::SameLine();
     if (ImGui::Button("Clear")) {
-        session->transcript.clear();
+        session->clear();
         displayed = 0;
         prompt[0] = 0;
-        session->status.clear();
         focusPrompt = true;
     }
     ImGui::TextDisabled("Enter to send   /   Shift+Enter for a new line");
@@ -217,7 +230,7 @@ bool visible() { return open; }
 void toggle() {
     open = !open;
     focusPrompt = open;
-    if (!open && session->busy()) session->cancel();
+    if (!open) session->disconnect();
 }
 
 void panel() {
@@ -253,7 +266,7 @@ void panel() {
     if (font) ImGui::PopFont();
     ImGui::PopStyleColor(2);
     ImGui::PopStyleVar(4);
-    if (!open && session->busy()) session->cancel();
+    if (!open) session->disconnect();
 }
 
 void poll() {

@@ -87,7 +87,44 @@ int main(int argc, char** argv) try {
         check(!s.busy() && s.transcript.back().text == "mode ok", s.status);
     }
     check(edits == 1 && captures == 2 && reads == 3, "Tool mode leaked an operation");
-    std::cout << "Session, schema lookup, modes, consent, cancellation and image delivery passed\n";
+    auto ask = [&](const std::string& text) {
+        s.transcript.push_back({"user",text});
+        s.start(request);
+    };
+    auto waitChunk = [&](const std::string& expected) {
+        auto deadline = std::chrono::steady_clock::now() + 5s;
+        while (s.busy() && s.streaming.empty() && std::chrono::steady_clock::now() < deadline) {
+            s.poll();
+            std::this_thread::sleep_for(3ms);
+        }
+        check(s.streaming == expected && s.busy(), "Missing live text: " + s.status);
+    };
+    s.clear();
+    ask("first");
+    waitChunk("first");
+    check(s.transcript.size() == 1, "Provisional text entered history");
+    wait();
+    check(s.streaming.empty() && s.transcript.size() == 2 && s.transcript.back().text == "first reply", s.status);
+    ask("second");
+    wait();
+    check(s.transcript.back().text == "second reply", "Connection was not reused: " + s.status);
+    ask("cut");
+    wait();
+    check(s.transcript.back().role == "error" && s.transcript[s.transcript.size()-2].role == "partial",
+          "Unexpected EOF accepted as a complete answer");
+    ask("recovered");
+    wait();
+    check(s.transcript.back().text == "recovered reply", s.status);
+    ask("cancel-stream");
+    waitChunk("cancel-stream");
+    s.cancel();
+    check(!s.busy() && s.streaming.empty() && s.transcript.back().role == "partial", "Stop lost provisional text");
+    s.clear();
+    ask("fresh");
+    wait();
+    check(s.transcript.size() == 2 && s.transcript.back().text == "fresh reply", s.status);
+    s.disconnect();
+    std::cout << "Streaming, reuse, reset, consent, cancellation and image delivery passed\n";
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
