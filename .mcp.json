@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "splatshop": {
+      "command": "python",
+      "args": ["scripts/splatshop_mcp_bridge.py"]
+    }
+  }
+}

@@ -14,6 +14,7 @@ The March 2025 Windows binary is an upstream release. Build this fork from sourc
 
 ### Features
 
+- **MCP agent control** exposes scene state, GaussianSelector, Mesh Proxy, TSOG playback, Camera Studio and viewport images. Choose **Dev → MCP / Agent control → Start local MCP** to connect an existing editor. [Setup and examples](docs/mcp/usage.md)
 - **Mixed scenes** combine static 3DGS, point clouds, meshes and TSOG 4DGS with a shared camera and depth-aware compositing. [Import and playback](#mixed-scene-rendering)
 - **Gaussian editing** includes brush, sphere and rectangle selection, painting, transforms, layer management, undo and redo, and Windows VR editing.
 - **GaussianSelector** uses foreground and background strokes within a screen-space ROI. [Usage guide](docs/gaussian_selector/usage.md)

@@ -1,5 +1,6 @@
 #include "SplatEditor.h"
 #include "BoxTool.h"
+#include "Control.h"
 #include "ImGuizmo.h"
 #include <chrono>
 
@@ -27,6 +28,20 @@ BoxTool::BoxTool(const std::shared_ptr<SNSplats>& node, std::vector<SelectionBox
 }
 
 BoxTool::~BoxTool() { gizmo.cancel(); }
+
+BoxSelection BoxTool::selection() const { return {boxes,active,highlight}; }
+
+void BoxTool::replace(BoxSelection value) {
+    if (gizmo.dragging) throw std::runtime_error("Finish the current box drag first.");
+    if (value.boxes.empty() || value.boxes.size()>maxBoxes || value.active<0 ||
+        value.active>=int(value.boxes.size())) throw std::invalid_argument("Invalid box selection.");
+    for (auto& box:value.boxes)
+        if (!box.valid()) throw std::invalid_argument("Invalid box dimensions or rotation.");
+    boxes=std::move(value.boxes);
+    active=value.active;
+    highlight=value.highlight;
+    dirty=true;
+}
 
 bool BoxTool::matches(const SNSplats* node) const {
     return node && source.lock().get() == node && node->visible && !node->locked &&

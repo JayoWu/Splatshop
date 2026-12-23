@@ -8,6 +8,14 @@ class CameraStudio {
 public:
     explicit CameraStudio(std::unique_ptr<CameraStudioHost> host);
     ~CameraStudio();
+    struct State {
+        bool open, recording, playing;
+        int keyframes;
+        float seconds, duration;
+    };
+    State inspect() const;
+    void addCurrentCamera();
+    void setPlayback(bool play,float seconds);
     void open();
     void close();
     void shutdown();

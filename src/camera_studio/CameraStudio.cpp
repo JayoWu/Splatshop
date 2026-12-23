@@ -107,6 +107,28 @@ CameraStudio::CameraStudio(std::unique_ptr<CameraStudioHost> host)
 CameraStudio::~CameraStudio() { shutdown(); }
 bool CameraStudio::isOpen() const { return impl->active(); }
 
+CameraStudio::State CameraStudio::inspect() const {
+    auto& session=impl->session;
+    return {isOpen(),impl->recordingJob.active(),session.playing,int(session.path.keys.size()),
+            session.playhead,session.path.duration()};
+}
+
+void CameraStudio::addCurrentCamera() {
+    if (!isOpen() || impl->recordingJob.active()) throw std::runtime_error("Open Camera Studio and finish recording first.");
+    if (!impl->session.add(impl->currentCamera(),false)) throw std::runtime_error("Camera limit reached.");
+}
+
+void CameraStudio::setPlayback(bool play,float seconds) {
+    auto& session=impl->session;
+    if (!isOpen() || impl->recordingJob.active() || session.path.keys.size()<2)
+        throw std::runtime_error("Open Camera Studio with at least two keyframes and finish recording first.");
+    if (!(seconds>=0 && seconds<=session.path.duration())) throw std::invalid_argument("Invalid playhead time.");
+    session.playhead=play && seconds==session.path.duration() ? 0 : seconds;
+    session.timelinePreview=true;
+    session.playing=play;
+    impl->previewOpen=true;
+}
+
 void CameraStudio::close() {
     auto& s = *impl;
     if(s.shutDown) return;

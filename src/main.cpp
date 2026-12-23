@@ -3,6 +3,9 @@
 #include "common.h"
 
 #include "hybrid_scene/SceneImport.h"
+#ifdef SPLATSHOP_ENABLE_MCP
+#include "mcp/EditorHost.h"
+#endif
 
 #include "Runtime.h"
 #include "CURuntime.h"
@@ -109,6 +112,15 @@ int wmain(int argc, wchar_t** argv) {
 #else
 int main(int argc, char** argv) {
 #endif
+	if (argc==2 && fs::path(argv[1])=="--mcp-catalog") {
+#ifdef SPLATSHOP_ENABLE_MCP
+		splat_mcp::printCatalog();
+		return 0;
+#else
+		println(stderr,"MCP was disabled at build time.");
+		return 1;
+#endif
+	}
 	initCuda();
 
 	GLRenderer::init();
@@ -178,6 +190,14 @@ int main(int argc, char** argv) {
 
 	vector<fs::path> paths;
 	for (int i = 1; i < argc; ++i) {
+		if (fs::path(argv[i])=="--mcp") {
+#ifdef SPLATSHOP_ENABLE_MCP
+			splat_mcp::start(*editor);
+#else
+			println(stderr,"MCP was disabled at build time.");
+#endif
+			continue;
+		}
 		const bool box = fs::path(argv[i]) == "--mesh-proxy-box";
 		if ((box || fs::path(argv[i]) == "--mesh-proxy-demo") && i+1 < argc)
 			editor->meshProxy.demo(fs::path(argv[++i]),box);
@@ -195,8 +215,18 @@ int main(int argc, char** argv) {
 
 	GLRenderer::loop(
 		[&]() { editor->update(); finishImport(); },
-		[&]() {editor->render();},
-		[&]() {editor->cameraStudio->shutdown();}
+		[&]() {
+			editor->render();
+#ifdef SPLATSHOP_ENABLE_MCP
+			splat_mcp::poll();
+#endif
+		},
+		[&]() {
+#ifdef SPLATSHOP_ENABLE_MCP
+			splat_mcp::stop();
+#endif
+			editor->cameraStudio->shutdown();
+		}
 	);
 
 	return 0;

@@ -9,6 +9,7 @@ struct SNSplats;
 struct CudaModularProgram;
 
 namespace mesh_proxy {
+struct BoxSelection;
 class BoxTool {
 public:
     BoxTool(const std::shared_ptr<SNSplats>& node, std::vector<SelectionBox> initial);
@@ -23,6 +24,9 @@ public:
     void refresh(const SNSplats& node, CudaModularProgram& program);
     const unsigned char* mask(const SNSplats* node) const;
     std::vector<unsigned char> snapshot(const SNSplats& node) const;
+    BoxSelection selection() const;
+    void replace(BoxSelection value);
+    unsigned selectedCount() const { return dirty ? 0 : selected; }
     bool ready() const { return !dirty && selected > 0; }
     bool highlighting() const { return highlight; }
     static SelectionBox atViewTarget();

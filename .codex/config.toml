@@ -1,0 +1,6 @@
+[mcp_servers.splatshop]
+command = "python"
+args = ["scripts/splatshop_mcp_bridge.py"]
+env_vars = ["SPLATSHOP_EXECUTABLE", "SPLATSHOP_MCP_PORT", "SPLATSHOP_MCP_TOKEN", "SPLATSHOP_MCP_ASSET_ROOT"]
+startup_timeout_sec = 20
+tool_timeout_sec = 120

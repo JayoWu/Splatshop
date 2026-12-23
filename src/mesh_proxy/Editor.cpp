@@ -1,6 +1,7 @@
 #include "SplatEditor.h"
 #include "Demo.h"
 #include "BoxTool.h"
+#include "Control.h"
 
 #include <future>
 #include <chrono>
@@ -252,6 +253,96 @@ void Editor::demo(const std::filesystem::path& recipe,bool interactiveBox) {
     } catch (const std::exception& err) {
         state->message=err.what();
         println(stderr,"Mesh Proxy demo: {}",state->message);
+    }
+}
+
+Status Editor::inspect() const {
+    const auto& s=*state;
+    Status result;
+    result.phase=s.run ? "demo" : s.job.valid() ? (s.cancelled ? "cancelling" : "building")
+        : s.session ? "preview" : s.choosing() ? "boxes" : s.show ? "idle" : "closed";
+    result.message=s.message;
+    result.settings=s.settings;
+    if (s.boxes) {
+        result.selection=s.boxes->selection();
+        result.selected=s.boxes->selectedCount();
+        result.ready=s.choosing() && s.boxVisible && s.boxes->ready();
+    }
+    if (s.session) {
+        auto& a=*s.session;
+        result.selected=unsigned(a.data.rows.size());
+        result.vertices=unsigned(a.data.mesh.vertices.size());
+        result.triangles=unsigned(a.data.mesh.faces.size());
+        result.ready=!a.dirty;
+        result.preview={a.edit,a.light,a.fixed,a.wire};
+    }
+    return result;
+}
+
+void Editor::selectBoxes(SplatEditor& e,BoxSelection selection) {
+    auto& s=*state;
+    if (s.run || s.job.valid() || s.session) throw std::runtime_error("Finish the current proxy first.");
+    if (auto reason=BoxTool::unavailable(e)) throw std::runtime_error(reason);
+    auto node=std::dynamic_pointer_cast<SNSplats>(e.getSelectedNode());
+    if (selection.boxes.empty()) selection.boxes.push_back(BoxTool::atViewTarget());
+    if (selection.active<0 || selection.active>=int(selection.boxes.size()))
+        throw std::invalid_argument("Active box is out of range.");
+    for (auto& box:selection.boxes)
+        if (!box.valid()) throw std::invalid_argument("Invalid box dimensions or rotation.");
+    if (!s.boxes || !s.boxes->matches(node.get())) s.chooseBoxes(e,node,selection.boxes);
+    s.boxes->replace(std::move(selection));
+    s.boxes->refresh(*node,evaluator());
+    s.message.clear();
+    s.boxVisible=s.show=true;
+}
+
+void Editor::build(SplatEditor& e,Source source,Settings settings) {
+    auto& s=*state;
+    if (s.run || s.job.valid() || s.session) throw std::runtime_error("Mesh Proxy is busy.");
+    if (source==Source::Boxes) {
+        if (!s.choosing() || !s.boxVisible || !s.boxes->ready() || BoxTool::unavailable(e))
+            throw std::runtime_error("Select a nonempty box region first.");
+    } else if (s.boxes) {
+        throw std::runtime_error("Discard the existing boxes before changing the source.");
+    }
+    s.show=true;
+    s.settings=settings;
+    s.selectedOnly=source==Source::Selection;
+    s.start(e);
+}
+
+void Editor::applyPreview(SplatEditor& e,const Preview& value) {
+    auto& s=*state;
+    if (s.run || !s.session || s.session->dirty) throw std::runtime_error("Wait for a ready preview.");
+    auto& a=*s.session;
+    if (!a.external.empty()) throw std::runtime_error("Reset the external mesh before editing.");
+    if (value.edit.handle>=int(a.data.mesh.vertices.size())) throw std::invalid_argument("Invalid vertex index.");
+    if (glm::dot(value.light.direction,value.light.direction)<1e-8f)
+        throw std::invalid_argument("Light direction must be nonzero.");
+    a.edit=value.edit;
+    a.light=value.light;
+    a.fixed=value.fixed;
+    a.wire=value.wire;
+    a.dirty=true;
+}
+
+void Editor::finish(SplatEditor& e,Finish action) {
+    auto& s=*state;
+    if (s.run) throw std::runtime_error("Wait for the demo to finish.");
+    if (action==Finish::Discard) {
+        s.discard();
+        s.message.clear();
+        return;
+    }
+    if (!s.session || s.session->dirty) throw std::runtime_error("Wait for a ready preview.");
+    if (action==Finish::EditBoxes) {
+        if (!s.boxes) throw std::runtime_error("This proxy was not built from boxes.");
+        s.discard(true);
+        s.message.clear();
+    } else if (action==Finish::Keep) s.keep(e);
+    else {
+        auto& a=*s.session;
+        a.edit={}; a.light={}; a.external.clear(); a.dirty=true;
     }
 }
 

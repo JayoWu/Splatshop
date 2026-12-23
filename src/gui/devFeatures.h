@@ -1,4 +1,7 @@
 #pragma once
+#ifdef SPLATSHOP_ENABLE_MCP
+#include "mcp/EditorHost.h"
+#endif
 
 #ifdef SPLATSHOP_ENABLE_GAUSSIAN_SELECTOR
 #include "actions/GaussianSelectorAction.h"
@@ -16,6 +19,9 @@ void SplatEditor::makeDevFeaturesGUI() {
 		return;
 	}
 	ImGui::TextWrapped("Research reproductions and practical tools");
+#ifdef SPLATSHOP_ENABLE_MCP
+	splat_mcp::panel(*this);
+#endif
 	if(ImGui::Button("Open Mesh Proxy")) {
 		meshProxy.open();
 		settings.showDevFeatures = false;
