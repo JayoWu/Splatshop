@@ -1,0 +1,74 @@
+#include "ai_assistant/Session.h"
+#include <iostream>
+#include <stdexcept>
+#include <chrono>
+
+using namespace std::chrono_literals;
+using assistant::Json;
+
+void check(bool ok, const std::string& message) {
+    if (!ok) throw std::runtime_error(message);
+}
+
+int main(int argc, char** argv) try {
+    check(argc == 2, "Expected a loopback model URL");
+    int reads = 0, edits = 0, captures = 0;
+    splat_mcp::Registry tools;
+    Json schema = {{"type","object"},{"properties",Json::object()},{"additionalProperties",false}};
+    tools.tool("editor_state","Read layers",schema,[&](const Json&) {
+        ++reads;
+        return Json{{"layers",7}};
+    },true);
+    tools.tool("render_set","Hide grid",schema,[&](const Json&) {
+        ++edits;
+        return Json{{"grid",false}};
+    });
+    tools.tool("viewport_capture","Get image",schema,[&](const Json&) {
+        ++captures;
+        return Json{{"_image",{{"type","image"},{"mimeType","image/jpeg"},{"data","YWJj"}}}};
+    },true);
+    assistant::Session s(std::move(tools));
+    auto wait = [&] {
+        auto deadline = std::chrono::steady_clock::now() + 8s;
+        while (s.busy() && !s.needsApproval()) {
+            check(std::chrono::steady_clock::now() < deadline, "Timed out at " + s.status);
+            s.poll();
+            std::this_thread::sleep_for(5ms);
+        }
+    };
+    Json request = {{"provider","custom"},{"base",argv[1]},{"model","fixture"},{"key","fixture-only"},
+                    {"action","connect"}};
+    s.start(request);
+    wait();
+    check(s.models == std::vector<std::string>{"fixture"}, s.status);
+    for (auto mode : {"decline","stop","accept"}) {
+        s.transcript.push_back({"user",mode});
+        request["action"] = "chat";
+        s.start(request);
+        wait();
+        check(s.needsApproval() && s.proposal().at("name") == "render_set" && !edits, s.status);
+        if (std::string(mode) == "stop") {
+            s.cancel();
+            s.poll();
+            check(!s.busy() && !s.needsApproval() && !edits, "Stopped call executed");
+        } else if (std::string(mode) == "decline") {
+            s.decide(false);
+            wait();
+            check(!edits && !s.busy() && s.status.find("declined") != std::string::npos, s.status);
+        } else {
+            s.decide(true);
+            wait();
+            check(s.needsApproval() && s.proposal().at("name") == "viewport_capture", s.status);
+            check(edits == 1 && !captures && !s.hideForCapture(), "Premature image capture");
+            s.decide(true);
+            check(s.hideForCapture(), "Assistant must be hidden during capture");
+            wait();
+            check(!s.busy() && captures == 1 && reads == 3 && s.transcript.back().text == "success", s.status);
+        }
+    }
+    std::cout << "Session, pipe, MCP registry, consent, cancellation and image delivery passed\n";
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

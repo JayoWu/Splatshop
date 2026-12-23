@@ -3,6 +3,9 @@
 #include "common.h"
 
 #include "hybrid_scene/SceneImport.h"
+#ifdef SPLATSHOP_ENABLE_AI_ASSISTANT
+#include "ai_assistant/Assistant.h"
+#endif
 #ifdef SPLATSHOP_ENABLE_MCP
 #include "mcp/EditorHost.h"
 #endif
@@ -190,6 +193,14 @@ int main(int argc, char** argv) {
 
 	vector<fs::path> paths;
 	for (int i = 1; i < argc; ++i) {
+		if (fs::path(argv[i])=="--ai-assistant") {
+#ifdef SPLATSHOP_ENABLE_AI_ASSISTANT
+			if (!assistant::visible()) assistant::toggle();
+#else
+			println(stderr,"AI Assistant was disabled at build time.");
+#endif
+			continue;
+		}
 		if (fs::path(argv[i])=="--mcp") {
 #ifdef SPLATSHOP_ENABLE_MCP
 			splat_mcp::start(*editor);
@@ -220,10 +231,16 @@ int main(int argc, char** argv) {
 #ifdef SPLATSHOP_ENABLE_MCP
 			splat_mcp::poll();
 #endif
+#ifdef SPLATSHOP_ENABLE_AI_ASSISTANT
+			assistant::poll();
+#endif
 		},
 		[&]() {
 #ifdef SPLATSHOP_ENABLE_MCP
 			splat_mcp::stop();
+#endif
+#ifdef SPLATSHOP_ENABLE_AI_ASSISTANT
+			assistant::shutdown();
 #endif
 			editor->cameraStudio->shutdown();
 		}

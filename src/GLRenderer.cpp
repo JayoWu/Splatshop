@@ -40,6 +40,9 @@ static void key_callback(GLFWwindow* window, int key, int scancode, int action, 
 		return;
 	}
 
+	// Text fields own key presses. Still release any previously held editor keys.
+	if (ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput && action != GLFW_RELEASE) return;
+
 	if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
 		glfwSetWindowShouldClose(window, GLFW_TRUE);
 	}

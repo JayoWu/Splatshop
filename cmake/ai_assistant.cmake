@@ -1,0 +1,23 @@
+option(SPLATSHOP_ENABLE_AI_ASSISTANT "Enable the Windows AI Assistant panel (requires MCP)" ON)
+if(WIN32 AND SPLATSHOP_ENABLE_MCP AND SPLATSHOP_ENABLE_AI_ASSISTANT)
+    add_library(splatshop_assistant STATIC src/ai_assistant/Session.cpp src/ai_assistant/Runner.cpp)
+    target_link_libraries(splatshop_assistant PUBLIC splatshop_mcp)
+    target_sources(${TARGET_NAME} PRIVATE src/ai_assistant/Assistant.cpp)
+    target_link_libraries(${TARGET_NAME} splatshop_assistant)
+    set_property(SOURCE src/main.cpp src/SplatEditor.cpp APPEND PROPERTY
+        COMPILE_DEFINITIONS SPLATSHOP_ENABLE_AI_ASSISTANT=1)
+endif()
+if(SPLATSHOP_BUILD_MCP_TESTS AND SPLATSHOP_ENABLE_AI_ASSISTANT)
+    find_package(Python3 3.10 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME assistant_providers COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ai_assistant/test_providers.py")
+        if(TARGET splatshop_assistant)
+            add_executable(assistant_tests tests/ai_assistant/session.cpp)
+            target_link_libraries(assistant_tests PRIVATE splatshop_assistant)
+            add_test(NAME assistant_session COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/ai_assistant/loopback.py" "$<TARGET_FILE:assistant_tests>")
+            set_tests_properties(assistant_session PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 40)
+        endif()
+    endif()
+endif()

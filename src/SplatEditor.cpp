@@ -1,5 +1,8 @@
 #include "SplatEditor.h"
 #include "camera_studio/EditorCameraStudioHost.h"
+#ifdef SPLATSHOP_ENABLE_AI_ASSISTANT
+#include "ai_assistant/Assistant.h"
+#endif
 
 #ifdef SPLATSHOP_ENABLE_GAUSSIAN_SELECTOR
 #include "GaussianSelectorRuntime.h"
@@ -195,6 +198,9 @@ void SplatEditor::setup(){
 	getFont(13);
 	getFont(23);
 	getFont(33);
+#ifdef SPLATSHOP_ENABLE_AI_ASSISTANT
+	assistant::setup(*editor);
+#endif
 
 	ImGuiIO& io = ImGui::GetIO();
 	
@@ -1791,6 +1797,9 @@ void SplatEditor::drawGUI() {
 		makeContextMenu();
 		makeSaveFileGUI();
 		makeGettingStarted();
+#ifdef SPLATSHOP_ENABLE_AI_ASSISTANT
+		assistant::panel();
+#endif
 
 		// { // PROTOTYPING / DEBUG: Toggle between 3DGS and perspective correct scenes and rendering
 

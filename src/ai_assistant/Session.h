@@ -1,0 +1,32 @@
+#pragma once
+#include "Runner.h"
+#include <vector>
+
+namespace assistant {
+// All public methods are called on the render thread. A pending call is immutable
+// until the user approves exactly that request, declines it, or stops the turn.
+class Session {
+public:
+    explicit Session(splat_mcp::Registry tools);
+    void start(Json request);
+    void cancel();
+    void poll();
+    void decide(bool allow);
+    bool busy() const { return active; }
+    bool needsApproval() const { return !pending.is_null() && !approved; }
+    bool hideForCapture() const { return approved && pending.at("name") == "viewport_capture"; }
+    const Json& proposal() const { return pending; }
+    std::string status;
+    std::vector<std::string> models;
+    struct Line { std::string role, text; };
+    std::vector<Line> transcript;
+
+private:
+    void dispatch();
+    void finish(std::string message, bool error = false);
+    splat_mcp::Registry registry;
+    Json catalog, pending;
+    bool active = false, approved = false;
+    Runner runner;
+};
+} // namespace assistant
