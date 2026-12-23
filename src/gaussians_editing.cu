@@ -2068,6 +2068,12 @@ void kernel_filter(
 				target.quaternion[targetIndex] = quaternion;
 				target.color[targetIndex]      = color;
 				target.flags[targetIndex]      = flags;
+				if (target.shDegree > 0) target.color_resolved[targetIndex] = 0;
+				// Compaction reorders rows. Keep each Gaussian's SH data with its other attributes.
+				for (int c = 0; c < target.numSHCoefficients; ++c) {
+					target.sphericalHarmonics[size_t(targetIndex) * target.numSHCoefficients + c] =
+						c < source.numSHCoefficients ? source.sphericalHarmonics[size_t(sourceIndex) * source.numSHCoefficients + c] : 0.f;
+				}
 			}
 		}
 

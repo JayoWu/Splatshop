@@ -27,7 +27,7 @@ namespace fs = std::filesystem;
 
 struct GSPlyLoader{
 
-	static shared_ptr<Splats> load(const fs::path& path){
+	static shared_ptr<Splats> load(const fs::path& path, bool synchronous = false){
 
 		auto header = hybrid_scene::gaussianPlyLayout(path);
 		std::ifstream input(path, std::ios::binary);
@@ -197,8 +197,10 @@ struct GSPlyLoader{
 			println("loaded {:L} splats in {:.3f} seconds.", header.vertexCount, seconds);
 		});
 
-		// t.join();
-		t.detach();
+		if (synchronous) {
+			t.join();
+			if (splats->readFailed.load()) throw std::runtime_error("Failed to read the complete Gaussian PLY.");
+		} else t.detach();
 
 		return splats;
 	}

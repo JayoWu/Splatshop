@@ -456,7 +456,8 @@ void kernel_stageSplats(
 	// WIP: SHs not yet robust under model and splat transformations
 	constexpr int updateOverXFrames = 10;
 	// if(false)
-	if(target.cameraPreview || splatIndex % updateOverXFrames == args.uniforms.frameCount % updateOverXFrames)
+	if(target.cameraPreview || (!model.tsogDC && model.shDegree > 0 && !model.color_resolved[splatIndex]) ||
+	   splatIndex % updateOverXFrames == args.uniforms.frameCount % updateOverXFrames)
 	if(!target.isRight)
 	if(!model.tsogDC && model.shDegree > 0){
 		// if(splatIndex == 0) printf("model.numSHCoefficients: %d \n", model.numSHCoefficients);
@@ -516,7 +517,8 @@ void kernel_stageSplats(
 		color.r = float((C >>  0) & 0xff) / 256.0f;
 		color.g = float((C >>  8) & 0xff) / 256.0f;
 		color.b = float((C >> 16) & 0xff) / 256.0f;
-		color.a = float((C >> 24) & 0xff) / 256.0f;
+		// Only RGB depends on SH. Use live opacity for depth, even on the first frame.
+		color.a = float(uint32_t(256.0f * color.a)) / 256.0f;
 	}
 
 
@@ -904,7 +906,8 @@ void kernel_stageSplats_perspectivecorrect(
 
 	// WIP: SHs not yet robust under model and splat transformations
 	constexpr int updateOverXFrames = 10;
-	if (target.cameraPreview || splatIndex % updateOverXFrames == args.uniforms.frameCount % updateOverXFrames)
+	if (target.cameraPreview || (!model.tsogDC && model.shDegree > 0 && !model.color_resolved[splatIndex]) ||
+	   splatIndex % updateOverXFrames == args.uniforms.frameCount % updateOverXFrames)
 	if (!model.tsogDC && model.shDegree > 0) {
 		int64_t offset = splatIndex * model.numSHCoefficients;
 		vec3* shs = (vec3*)(model.sphericalHarmonics + offset);
@@ -931,7 +934,8 @@ void kernel_stageSplats_perspectivecorrect(
 		color.r = float((C >>  0) & 0xff) / 256.0f;
 		color.g = float((C >>  8) & 0xff) / 256.0f;
 		color.b = float((C >> 16) & 0xff) / 256.0f;
-		color.a = float((C >> 24) & 0xff) / 256.0f;
+		// Only RGB depends on SH. Use live opacity for depth, even on the first frame.
+		color.a = float(uint32_t(256.0f * color.a)) / 256.0f;
 	}
 
 	vec4 quat = model.quaternion[splatIndex];

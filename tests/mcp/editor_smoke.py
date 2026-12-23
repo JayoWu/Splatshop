@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 import time
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "build/mcp-results"
@@ -33,8 +34,8 @@ class Client:
         assert reply.get("id") == self.seq and "result" in reply, reply
         return reply["result"]
 
-    def call(self, name, expect_error=False, **args):
-        result = self.rpc("tools/call", {"name": name, "arguments": args})
+    def call(self, tool, expect_error=False, **args):
+        result = self.rpc("tools/call", {"name": tool, "arguments": args})
         assert result["isError"] == expect_error, result.get("content", [])[-1:]
         if not expect_error:
             return result["structuredContent"]
@@ -63,7 +64,7 @@ def wait_for(read, ready, seconds=60):
         time.sleep(0.1)
 
 
-def exercise(c, truck):
+def exercise(c, truck, output=None):
     setup = c.rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
                                  "clientInfo": {"name": "truck-test", "version": "1"}})
     c.rpc("notifications/initialized", notify=True)
@@ -154,6 +155,9 @@ def exercise(c, truck):
     report = {"selector": selection, "tools": [t["name"] for t in tools], "resources": [r["uri"] for r in resources],
               "total": layer["count"], "selected": counts, "vertices": result["vertices"],
               "triangles": result["triangles"], "inputLayers": [x["kind"] for x in initial["scene"]["layers"]]}
+    if output is not None:
+        from editing_checks import exercise_edits
+        report["editing"] = exercise_edits(c, output, layer, report["tools"], wait_for)
     (OUT / "validation.json").write_text(json.dumps(report, indent=2))
 
 
@@ -161,6 +165,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("truck", type=Path, help="Original iteration_30000 Truck PLY")
     parser.add_argument("extra", nargs="*", type=Path, help="Optional TSOG, point cloud or mesh fixtures")
+    parser.add_argument("--editing", action="store_true", help="Also test the 15 editing and depth tools")
     args = parser.parse_args()
     truck = args.truck.resolve(strict=True)
     with socket.socket() as sock:
@@ -171,7 +176,9 @@ def main():
     env = dict(os.environ, SPLATSHOP_EXECUTABLE=str(exe), SPLATSHOP_MCP_PORT=str(port),
                SPLATSHOP_MCP_TOKEN=secrets.token_hex(32), SPLATSHOP_MCP_ASSET_ROOT=str(truck.parent))
     OUT.mkdir(parents=True, exist_ok=True)
-    with (OUT / "editor.log").open("w") as log:
+    with tempfile.TemporaryDirectory(prefix="editing-", dir=OUT) as tmp, (OUT / "editor.log").open("w") as log:
+        if args.editing:
+            env["SPLATSHOP_MCP_OUTPUT_ROOT"] = tmp
         app = subprocess.Popen([str(exe), "--mcp", *[str(x.resolve(strict=True)) for x in args.extra]],
                                cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
         try:
@@ -183,7 +190,7 @@ def main():
             wait_for(listening, bool, 100)
             with subprocess.Popen([sys.executable, str(BRIDGE), "--no-launch"], cwd=ROOT, env=env,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
-                exercise(Client(proc), truck)
+                exercise(Client(proc), truck, Path(tmp) if args.editing else None)
                 proc.stdin.close()
                 assert proc.wait(timeout=5) == 0
         finally:

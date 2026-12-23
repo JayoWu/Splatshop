@@ -1,5 +1,6 @@
 
 void SplatEditor::render(){
+	desktopPickTarget = {};
 
 	cuStreamSynchronize(0);
 	cuStreamSynchronize(mainstream);
@@ -452,6 +453,8 @@ void SplatEditor::render(){
 			vector<RenderTarget> targets = { target };
 			draw(&scene, targets);
 			target = targets[0];
+			// Camera Studio renders another view into the shared depth scratch space.
+			if (!cameraStudio->isOpen()) desktopPickTarget = target;
 
 			prog_gaussians_editing->launch("kernel_computeHoveredObject", {&launchArgs, &target}, 256, mainstream);
 

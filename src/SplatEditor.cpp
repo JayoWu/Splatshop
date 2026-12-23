@@ -1130,6 +1130,7 @@ void SplatEditor::uploadSplats(SNSplats* node){
 		CURuntime::check(cuMemsetD32((CUdeviceptr)(gd.flags + numUploaded), 0, numToUpload));
 
 		if(gd.shDegree > 0){
+			CURuntime::check(cuMemsetD32((CUdeviceptr)(gd.color_resolved + numUploaded), 0, numToUpload));
 			int64_t shBytesPerSplat = gd.numSHCoefficients * sizeof(float);
 			CURuntime::check(cuMemcpyHtoD(
 				(CUdeviceptr)gd.sphericalHarmonics + shBytesPerSplat * numUploaded, 
@@ -1344,6 +1345,8 @@ void SplatEditor::sortSplatsDevice(SNSplats* node, bool putDeletedLast){
 
 	// SHs
 	if(data.shDegree > 0){
+		// Resolved SH colors are indexed by row and cannot survive a reorder.
+		CURuntime::check(cuMemsetD32((CUdeviceptr)data.color_resolved, 0, data.count));
 		stride = data.numSHCoefficients * sizeof(float);
 		cuMemcpy(cptr_tmpstorage, (CUdeviceptr)data.sphericalHarmonics, stride * data.count);
 		prog_gaussians_rendering->launch("kernel_applyOrdering_xxx", {&cptr_tmpstorage, &data.sphericalHarmonics, &cptr_ordering, &stride, &data.count}, data.count);
@@ -2092,11 +2095,14 @@ void SplatEditor::filter(SNSplats* source, SNSplats* target, FilterRules _rules)
 		// println("    numAccepted   {}", numAccepted);
 		// println("    numSplatsNew  {}", numSplatsNew);
 
-		prog_gaussians_editing->launch(
-			"kernel_apply_transformation", 
-			{&launchArgs, &target->dmng.data, &transform, &first, &numAccepted, &onlySelected }, 
-			numSplatsNew
-		);
+		// Avoid a lossy round trip through decomposition and SH rotation for a plain copy.
+		if (target->transform_global != source->transform) {
+			prog_gaussians_editing->launch(
+				"kernel_apply_transformation",
+				{&launchArgs, &target->dmng.data, &transform, &first, &numAccepted, &onlySelected},
+				numAccepted
+			);
+		}
 
 		void* changedmask = nullptr;
 		prog_gaussians_editing->launch(

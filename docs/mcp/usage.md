@@ -36,7 +36,7 @@ $ply = 'E:\CloudPointTest\data\models\truck\point_cloud\iteration_30000\point_cl
 | 构建 | `mesh_proxy_build` | `{"source":"boxes","resolution":64,"opacity":0.42}`。另支持 `selection` 和 `layer`，切换来源前需先丢弃盒选 |
 | 检查 | `mesh_proxy_state` | `phase=building` 时轮询，等到 `phase=preview` 且 `ready=true`。若退回 `boxes` 或 `idle` 请读取 `message` |
 | 形变 | `mesh_proxy_preview` | `{"bend":-0.6,"wireframe":true}`。只更新提供的字段，弯曲和扭转使用弧度 |
-| 收尾 | `mesh_proxy_finish` | `action` 可为 `edit_boxes`、`reset`、`discard` 或 `keep`。最后一项创建可撤销的新图层并隐藏原图层，工程仍需另行保存 |
+| 收尾 | `mesh_proxy_finish` | `action` 可为 `edit_boxes`、`reset`、`discard` 或 `keep`。最后一项创建可撤销的新图层并隐藏原图层，可随后调用 `scene_save` 保存工程 |
 
 ### 其他工具
 
@@ -53,13 +53,46 @@ $ply = 'E:\CloudPointTest\data\models\truck\point_cloud\iteration_30000\point_cl
 
 只读资源有 `splatshop://scene/state`、`splatshop://camera/state`、`splatshop://render/state`、`splatshop://mesh-proxy/state` 和 `splatshop://selector/state`。关闭 GaussianSelector 构建选项时，最后一项和三个选区工具会自动省略。
 
+### 工程、图层与选区编辑
+
+启用 GaussianSelector 的版本共有 32 个工具和 5 个只读资源。内置 AI Assistant 与外部 MCP 客户端共用这些工具。内置助手会逐次确认写操作。外部 MCP 客户端获得配对令牌后可直接调用写操作，请只连接可信客户端。
+
+默认不允许写文件。启动前将 `SPLATSHOP_MCP_OUTPUT_ROOT` 指向一个已存在的独立输出目录。模型导入仍使用 `SPLATSHOP_MCP_ASSET_ROOT`。以下示例在仓库根目录下启动。
+
+```powershell
+$env:SPLATSHOP_MCP_OUTPUT_ROOT = (New-Item -ItemType Directory -Force -Path .\build\mcp-output).FullName
+.\build\Release\SplatEditor.exe --mcp --ai-assistant
+```
+
+| 工具 | 参数与行为 |
+|---|---|
+| `scene_save` | `{"path":"truck-v1"}` 将工程写入新目录。保存相机、图层顺序、变换、锁定、显隐、当前图层、静态高斯与资产。OBJ、点云 PLY、TSOG 会打包原始文件，TSOG 同时保存播放状态。原文件缺失或包含不支持的 glTF/GLB 时会报错。 |
+| `scene_export` | `{"path":"car.ply","id":23,"selectedOnly":true}` 导出世界坐标下的静态高斯。省略 `id` 时合并可见静态高斯图层。默认不限制到选区，跳过已删除行。 |
+| `scene_open` | `{"path":"truck-v1","replace":true}` 从输出根目录打开工程目录或 `scene.json`，兼容原版 `splats/`、`assets/` 布局。读取导入目录内工程时加 `"root":"assets"`。当前场景非空时必须明确传 `replace:true`。成功后清空旧历史，重新查询图层 ID，等待 `loading=false`。 |
+| `layer_create` | 创建并选中空白静态高斯图层，`name` 可选。 |
+| `layer_delete` | 按 `id` 从场景移除图层，保留磁盘文件。 |
+| `layer_rename` | 使用 `id` 和 `name` 重命名，不允许路径字符。 |
+| `layer_duplicate` | 按 `id` 复制图层，`name` 可选。TSOG 需要原始文件。 |
+| `layer_merge` | `{"id":24,"target":23}` 将源静态高斯层合入目标层，保留目标 ID 并移除源层。 |
+| `layer_lock` | `{"id":23,"locked":true}` 锁定，传 `false` 解锁。 |
+| `selection_clear` | 清空普通高斯选区。 |
+| `selection_invert` | 在存活的高斯中反选。 |
+| `selection_delete` | 软删除选中的高斯，可撤销。图层 `count` 包含未压实的已删除行，导出只包含存活行。 |
+| `selection_transform` | `{"id":23,"offset":[0.2,0,0],"degrees":[0,0,15],"scale":[1,1,1]}` 依次缩放、XYZ 角度旋转、世界坐标平移。`pivot` 默认为选区包围盒中心。 |
+| `selection_duplicate` | 把普通选区复制到新图层并选中新图层，原选区保留，`name` 可选。 |
+| `depth_pick` | `{"x":0.5,"y":0.5}` 拾取视口中心。原点在左上角，也可传 `"units":"pixels"` 和原生视口整数像素。命中时返回 `world`、相机空间深度 `depth`、像素和来源，无表面时返回 `hit:false`。 |
+
+- 五个 `selection_*` 操作默认影响可见且未锁定的静态高斯层，传 `id` 可限定到一个图层。GaussianSelector 预览须先用 `selector_finish` 应用。Mesh Proxy 高亮与普通选区相互独立，编辑前需结束代理预览并关闭 Camera Studio。
+- 新增图层和选区编辑支持 `history_step` 撤销或重做。文件操作不进入历史。工程保存不包含撤销栈、普通选区、临时预览或 Camera Studio 轨迹。保存和导出只接受相对路径，父目录须已存在，不会覆盖文件。
+- 拾取使用最近一帧桌面单视图的测量深度，必要时使用帧缓冲深度。先关闭 Camera Studio、VR 和多视口。截图缩放后应使用归一化坐标。模型更新后先等待渲染下一帧。
+
 ## 连接和权限
 
 - 默认端点为 `http://127.0.0.1:45678/mcp`。HTTP 使用 JSON 响应和 Bearer 令牌，拒绝携带浏览器 Origin 的请求，GET 不提供事件流。输入限制为 256 KiB。实现参考 [MCP 传输规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)。
 - 首次启动服务会生成本机配对令牌。Windows 存在 `%LOCALAPPDATA%\Splatshop\mcp.token`，Linux 存在 `~/.config/splatshop/mcp.token`。同一用户的桥接脚本会自动读取。不要提交或分享令牌。可以给编辑器和客户端设置相同的 `SPLATSHOP_MCP_TOKEN`，使用 32–256 个字符的高熵令牌。
 - `SPLATSHOP_MCP_PORT` 覆盖默认端口，多个实例各用不同端口。`SPLATSHOP_EXECUTABLE` 可指定编辑器可执行文件。桥接脚本启动程序时使用仓库根目录作为工作目录。
-- 默认不允许通过 MCP 读入模型。要启用，在**启动编辑器之前**设置 `$env:SPLATSHOP_MCP_ASSET_ROOT = 'E:\CloudPointTest\data\models'`。此时可传 `{"path":"truck/point_cloud/iteration_30000/point_cloud.ply"}`。仅使用可信模型。项目文件与可能引用其他文件的 glTF/GLB 仍通过界面打开。
-- 获得访问权的客户端可以读取视口、改变当前场景和提交选区。当前工具集不提供任意 Python、Shell、文件覆盖、删除图层或保存工程的操作。超时后先读状态，避免重复执行写操作。
+- 默认不允许通过 MCP 读入模型。要启用，在**启动编辑器之前**设置 `$env:SPLATSHOP_MCP_ASSET_ROOT = 'E:\CloudPointTest\data\models'`。此时可传 `{"path":"truck/point_cloud/iteration_30000/point_cloud.ply"}`。仅使用可信模型。项目目录使用 `scene_open`，可能引用其他文件的 glTF/GLB 仍通过界面打开。
+- 获得访问权的客户端可以读取视口、改变当前场景和提交选区。当前工具集不提供任意 Python、Shell、文件覆盖或磁盘文件删除操作。超时后先读状态，避免重复执行写操作。
 
 ## 编译与测试
 
@@ -68,10 +101,10 @@ cmake -S . -B build -DSPLATSHOP_ENABLE_MCP=ON -DSPLATSHOP_BUILD_MCP_TESTS=ON
 cmake --build build --config Release --parallel 5 --target SplatEditor mcp_tests
 ctest --test-dir build -C Release -R mcp --output-on-failure
 .\build\Release\SplatEditor.exe --mcp-catalog
-python tests/mcp/editor_smoke.py $ply
+python -B tests/mcp/editor_smoke.py $ply --editing
 ```
 
-最后一行会打开独立测试窗口，使用临时端口和令牌，测试结束后关闭该测试进程。可在 PLY 后追加 TSOG、OBJ 和点云样例路径。报告和两张视口图像位于 `build/mcp-results/`。测试需要 GPU 及原版 Truck，未随仓库附带。
+最后一行会打开独立测试窗口，使用临时端口和令牌，测试结束后关闭该测试进程。可在 PLY 后、`--editing` 前追加 TSOG、OBJ 和点云样例路径。启用 `--editing` 会在测试实例的临时目录验证上述 15 个工具，需要启用 GaussianSelector。报告和视口图像位于 `build/mcp-results/`。测试需要 GPU 及原版 Truck，未随仓库附带。
 
 默认构建从 [cpp-httplib 0.28.0](https://github.com/yhirose/cpp-httplib/tree/v0.28.0) 下载单头文件并校验 SHA-256。离线环境可设置 `-DSPLATSHOP_HTTPLIB_DIR=包含httplib.h的目录`。同时关闭 `SPLATSHOP_ENABLE_MCP` 和 `SPLATSHOP_BUILD_MCP_TESTS` 即可省略此依赖。
 

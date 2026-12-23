@@ -35,19 +35,21 @@ void importSceneAsset(SplatEditor& editor, const std::filesystem::path& path) {
 	if (!std::filesystem::exists(path)) throw std::runtime_error("File does not exist");
 
 	const auto extension = path.extension().string();
-	const auto utf8Name = path.filename().u8string();
-	const std::string name(utf8Name.begin(), utf8Name.end());
 	if (std::filesystem::is_directory(path) || iEndsWith(extension, ".json")) {
 		auto file = std::filesystem::is_directory(path) ? path / "scene.json" : path;
-		// A bare relative filename has no parent in the legacy scene loader.
-		file = std::filesystem::absolute(file);
-		if (!std::filesystem::is_regular_file(file)) throw std::runtime_error("Missing scene.json");
-		if (SplatsyFilesLoader::load(file.string(), editor.scene, *Runtime::controls) != 0) {
-			throw std::runtime_error("Could not load the Splatshop scene");
-		}
+		openSceneProject(editor, file, false);
 		return;
 	}
 
+	auto nodes = readSceneLayers(path);
+	editor.scene.world->children.insert(editor.scene.world->children.end(), nodes.begin(), nodes.end());
+	editor.setSelectedNode(nodes.front().get());
+}
+
+std::vector<std::shared_ptr<SceneNode>> readSceneLayers(const std::filesystem::path& path) {
+	const auto extension = path.extension().string();
+	const auto utf8Name = path.filename().u8string();
+	const std::string name(utf8Name.begin(), utf8Name.end());
 	std::vector<std::shared_ptr<SceneNode>> nodes;
 	if (iEndsWith(extension, ".tsog")) {
 		auto source = tsog::decode(path);
@@ -83,7 +85,6 @@ void importSceneAsset(SplatEditor& editor, const std::filesystem::path& path) {
 		throw std::runtime_error("Unsupported asset format");
 	}
 	if (nodes.empty()) throw std::runtime_error("No renderable geometry in this file");
-
-	editor.scene.world->children.insert(editor.scene.world->children.end(), nodes.begin(), nodes.end());
-	editor.setSelectedNode(nodes.front().get());
+	for (auto& node : nodes) node->sourceFile = std::filesystem::canonical(path);
+	return nodes;
 }

@@ -54,7 +54,7 @@ include(cmake/mcp.cmake)
 include(cmake/ai_assistant.cmake)
 add_library(hybrid_geometry STATIC src/hybrid_scene/GeometryIO.cpp)
 target_include_directories(hybrid_geometry PUBLIC src libs/glm)
-target_sources(${TARGET_NAME} PRIVATE src/hybrid_scene/SceneImport.cpp)
+target_sources(${TARGET_NAME} PRIVATE src/hybrid_scene/SceneImport.cpp src/hybrid_scene/SceneProject.cpp)
 target_link_libraries(${TARGET_NAME} hybrid_geometry)
 
 if(SPLATSHOP_BUILD_HYBRID_SCENE_TESTS)

@@ -4,10 +4,10 @@
 #include "tsog/TsogSceneNode.h"
 #include "mesh_proxy/Control.h"
 #include "Server.h"
-#include "Tools.h"
+#include "EditorAccess.h"
+
 
 namespace splat_mcp {
-namespace {
 Json clipState(TsogSceneNode& c) {
     auto& p=c.playback;
     return {{"playing",p.playing()},{"seconds",p.seconds()},{"duration",p.duration()},
@@ -21,6 +21,7 @@ Json layerState(SceneNode& node) {
         layer["kind"]="3dgs";
         layer["loading"]=bool(s->splats);
         layer["count"]=s->dmng.data.count;
+        layer["shDegree"]=s->dmng.data.shDegree;
     } else if (auto c=dynamic_cast<TsogSceneNode*>(&node)) {
         layer["kind"]="tsog";
         layer["playback"]=clipState(*c);
@@ -46,7 +47,8 @@ Json sceneState(SplatEditor& e) {
     for (auto& node:e.scene.world->children) if (!node->hidden) layers.push_back(layerState(*node));
     return {{"layers",layers},{"undoSteps",int(e.history.size())+e.history_offset},
             {"redoSteps",-e.history_offset},{"proxyPhase",e.meshProxy.inspect().phase},
-            {"assetImportEnabled",std::getenv("SPLATSHOP_MCP_ASSET_ROOT")!=nullptr}};
+            {"assetImportEnabled",std::getenv("SPLATSHOP_MCP_ASSET_ROOT")!=nullptr},
+            {"outputEnabled",std::getenv("SPLATSHOP_MCP_OUTPUT_ROOT")!=nullptr}};
 }
 
 std::shared_ptr<SceneNode> layerById(SplatEditor& e,const Json& args) {
@@ -119,7 +121,14 @@ std::filesystem::path assetPath(const std::string& input) {
         throw std::invalid_argument("Import supports self-contained PLY, OBJ and TSOG assets.");
     return file;
 }
-} // namespace
+
+void requireEditableScene(SplatEditor& e) {
+    ensureFree(e);
+    if (e.ovr->isActive() || e.cameraStudio->isOpen())
+        throw std::runtime_error("Close Camera Studio and use desktop mode first.");
+    if (e.state.currentAction)
+        throw std::runtime_error("Finish the active editing tool or apply/cancel the selector preview first.");
+}
 
 Registry editorTools(SplatEditor* e) {
     Registry r;
@@ -150,9 +159,16 @@ Registry editorTools(SplatEditor* e) {
                 if (std::abs(glm::determinant(glm::mat3(m)))<1e-12f)
                     throw std::invalid_argument("Transform is singular.");
                 auto old=node->transform;
-                node->transform=m;
-                e->addAction({.undo=[node,old]{node->transform=old;},.redo=[node,m]{node->transform=m;}});
-                e->scene.updateTransformations();
+                auto apply=[e,node](const mat4& value) {
+                    node->transform=value;
+                    e->scene.updateTransformations();
+                    if (auto s=std::dynamic_pointer_cast<SNSplats>(node)) {
+                        s->dmng.data.transform=s->transform_global;
+                        if (s->dmng.data.count) e->updateBoundingBox(s.get());
+                    }
+                };
+                apply(m);
+                e->addAction({.undo=[apply,old]{apply(old);},.redo=[apply,m]{apply(m);}});
             }
             if (p.value("select",false)) e->setSelectedNode(node.get());
             node->visible=p.value("visible",node->visible);
@@ -230,6 +246,9 @@ Registry editorTools(SplatEditor* e) {
         });
     r.tool("viewport_capture","Return the last rendered editor viewport including overlays as an in-memory JPEG. Does not capture the desktop.",
         object({{"maxSide",integer(160,1920)}}),[](const Json& p){return capture(p.value("maxSide",1100));},true);
+    editTools(r,e);
+    projectTools(r,e);
+    depthTool(r,e);
     proxyTools(r,e);
 #ifdef SPLATSHOP_ENABLE_GAUSSIAN_SELECTOR
     selectorTools(r,e);

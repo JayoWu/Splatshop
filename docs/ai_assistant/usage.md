@@ -37,9 +37,11 @@ The model receives the current prompt, up to five completed exchanges, tool defi
 
 发送指令会把问题、最近五轮已完成的对话、工具描述和调用结果交给所选服务。只读工具可以自动读取图层名、包围盒、相机、选择状态等。每次写操作和视口截图都需要点 **Allow once**。截图会隐藏助手面板，可能包含其他编辑器叠加界面，模型需要支持图像。**Reject** 拒绝当前请求，**Stop** 停止本轮后续调用，已执行的操作会保留。**Clear** 清空本地对话，**Forget** 清除对应输入框的密钥，环境变量仍由系统管理。更换自定义地址会清除原地址的密钥。助手不会把输入的密钥保存到项目或配置文件。
 
+需要保存工程或导出 PLY 时，启动前请设置独立的输出目录 `SPLATSHOP_MCP_OUTPUT_ROOT`。已有文件不会被覆盖。可用 `depth_pick` 查询当前单视图中的三维坐标。[参数和示例](../mcp/usage.md#工程图层与选区编辑)
+
 ## Implementation and tests
 
-The Windows panel calls the in-process [MCP registry](../mcp/usage.md) on the render thread. External MCP access stays opt-in. The panel needs neither an HTTP listener nor a pairing token. Existing import restrictions, including `SPLATSHOP_MCP_ASSET_ROOT`, still apply. The assistant's confirmation prompts govern its own calls only.
+The Windows panel calls the in-process [MCP registry](../mcp/usage.md) on the render thread. External MCP access stays opt-in. The panel needs neither an HTTP listener nor a pairing token. Set `SPLATSHOP_MCP_ASSET_ROOT` for imports and `SPLATSHOP_MCP_OUTPUT_ROOT` to an existing output directory for project saves and PLY exports. Both are opt-in. Existing outputs are never overwritten. The assistant's confirmation prompts govern its own calls only.
 
 Each turn starts a Python worker connected by private pipes. A Windows job object terminates the worker and its Codex child on cancellation. [Codex app-server](https://developers.openai.com/codex/app-server/) manages authentication. It must confirm an ephemeral thread with isolated dynamic tools before a prompt is submitted. Versions without this experimental feature fail closed. The API providers use [function calling](https://developers.openai.com/api/docs/guides/function-calling/) with the same schemas. API keys stay out of command arguments, URLs and diagnostic messages.
 

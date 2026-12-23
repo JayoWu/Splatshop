@@ -175,6 +175,8 @@ struct SplatEditor{
 	CUdeviceptr cptr_uniforms;
 
 	DeviceState deviceState;
+	// Valid only until the next draw. Read on the render thread after synchronization.
+	RenderTarget desktopPickTarget{};
 	void* h_state_pinned = nullptr;
 	void* h_tilecounter = nullptr;
 	CUdeviceptr cptr_state;

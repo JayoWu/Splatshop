@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <filesystem>
 #include <format>
 #include "cuda.h"
 #include "cuda_runtime.h"
@@ -30,6 +31,8 @@ struct SceneNode{
 	inline static NodeID counter = 0;
 	int64_t ID;
 	string name;
+	// Original file for read-only mixed layers, used when packaging a project.
+	std::filesystem::path sourceFile;
 
 	// local transform of each matrix
 	mat4 transform = mat4(1.0f);
