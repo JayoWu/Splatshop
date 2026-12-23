@@ -19,6 +19,7 @@ struct Demo {
     std::filesystem::path directory;
     int stage=-2;
     int warmup=0;
+    bool interactiveBox=false;
 
     explicit Demo(const std::filesystem::path& recipe);
     void setup(SplatEditor& editor,SNSplats& source);

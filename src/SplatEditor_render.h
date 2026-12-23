@@ -552,6 +552,7 @@ void SplatEditor::render(){
 
 		ImGui::Render();
 		ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+		meshProxy.afterGui(*this);
 	}else{
 
 		{ // render desktop gui while in VR

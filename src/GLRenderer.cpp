@@ -56,7 +56,10 @@ static void key_callback(GLFWwindow* window, int key, int scancode, int action, 
 	Runtime::frame_mods.push_back(mods);
 }
 
+static glm::vec2 lastCursorEvent{-1.0f, -1.0f};
+
 static void cursor_position_callback(GLFWwindow* window, double xpos, double ypos){
+	lastCursorEvent = {float(xpos), float(ypos)};
 	ImGuiIO& io = ImGui::GetIO();
 	if(io.WantCaptureMouse){
 		return;
@@ -88,6 +91,8 @@ void drop_callback(GLFWwindow* window, int count, const char **paths){
 }
 
 void mouse_button_callback(GLFWwindow* window, int button, int action, int mods){
+	if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS)
+		Runtime::leftPressPosition = lastCursorEvent;
 
 	// if(action != 0)
 	// {
@@ -344,6 +349,7 @@ void GLRenderer::loop(function<void(void)> update, function<void(void)> render, 
 
 
 		glfwSwapBuffers(window);
+		Runtime::leftPressPosition = glm::vec2(-1.0f);
 		glfwPollEvents();
 
 		fpsCounter++;

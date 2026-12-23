@@ -417,6 +417,8 @@ struct GaussianData{
 	#endif
 
 	Cov3DElements* cov3d       = nullptr;
+	// Only set on the viewport's staging copy. Never part of stored selection.
+	const unsigned char* meshProxyMask = nullptr;
 
 	// auxilliary attributes, used for rendering and modification
 	float* depth               = nullptr;

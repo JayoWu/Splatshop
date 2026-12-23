@@ -82,7 +82,7 @@ void Demo::verify(const SNSplats& source,const SNSplats& preview,const Mesh& mes
     if (a.count!=b.count) throw std::runtime_error("Preview size changed");
     std::vector<unsigned char> bound(a.count);
     for (auto& s:splats) bound[s.index]=1;
-    size_t changed=0, outside=0, invalid=0;
+    size_t changed=0, outside=0, invalid=0, selectionMismatches=0;
     float maxShift=0, maxCenterError=0, maxCovError=0;
     auto read=[&](auto* ptr) {
         using T=std::remove_pointer_t<decltype(ptr)>;
@@ -99,8 +99,13 @@ void Demo::verify(const SNSplats& source,const SNSplats& preview,const Mesh& mes
         auto oldQ=read(a.quaternion);
         auto oldR=read(a.scale);
         auto oldC=read(a.color);
+        auto oldFlags=read(a.flags);
         auto c=read(b.color);
         for (size_t i=0;i<a.count;++i) {
+            // Independent reference: the original recipe used direct CPU
+            // min/max tests. Compare every row, not just the population.
+            bool expected=!(oldFlags[i]&FLAGS_DELETED) && includes(oldP[i]);
+            selectionMismatches+=expected!=bool(bound[i]);
             if (!bound[i]) {
                 outside+=p[i]!=oldP[i] || q[i]!=oldQ[i] || r[i]!=oldR[i] ||
                          std::memcmp(&c[i],&oldC[i],sizeof(Color))!=0;
@@ -150,7 +155,8 @@ void Demo::verify(const SNSplats& source,const SNSplats& preview,const Mesh& mes
     }
     nlohmann::json report{
         {"total",a.count},{"bound",splats.size()},{"moved",changed},{"invalid",invalid},
-        {"outsideChanged",outside},{"vertices",mesh.vertices.size()},{"faces",mesh.faces.size()},
+        {"outsideChanged",outside},{"boxSelectionMismatches",selectionMismatches},
+        {"vertices",mesh.vertices.size()},{"faces",mesh.faces.size()},
         {"maxDisplacement",maxShift},{"cpuGpuSamples",samples},{"maxCenterError",maxCenterError},
         {"maxCovarianceColumnError",maxCovError},{"sampledExteriorLinks",exterior},
         {"meanFixedDistanceError",fixedError/std::max(size_t(1),exterior)},
@@ -160,7 +166,7 @@ void Demo::verify(const SNSplats& source,const SNSplats& preview,const Mesh& mes
     out.exceptions(std::ios::failbit|std::ios::badbit);
     out<<report.dump(2);
     out.close();
-    if (!changed || invalid || outside || maxCenterError>mesh.span*1e-4f || maxCovError>mesh.span*mesh.span*1e-5f)
+    if (!changed || invalid || outside || selectionMismatches || maxCenterError>mesh.span*1e-4f || maxCovError>mesh.span*mesh.span*1e-5f)
         throw std::runtime_error("Mesh Proxy numeric check failed. See validation.json.");
 }
 

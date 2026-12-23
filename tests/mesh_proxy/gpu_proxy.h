@@ -41,4 +41,41 @@ void testMeshProxyGpu(CUmodule module) {
     launch(module,"castProxyShadow",1,32,{&count,&p,&colors,&out,&depth,&transform,&offset,&strength});
     if (read(out).x!=50 || read(out).w!=400)
         throw std::runtime_error("GPU shadow receiver");
+
+    // Check a partial warp, a translated/nonuniform layer and a rotated
+    // selection. Existing selection flags do not participate in the test.
+    auto positions=upload<vec3>({{0,0,0},{1,0,0},{0,1.5f,0},{0,0,0},{0,0,3}});
+    auto flags=upload<unsigned>({FLAGS_SELECTED,0,0,FLAGS_DELETED,0});
+    auto mask=upload<unsigned char>({1,1,1,1,1});
+    auto selected=upload<unsigned>({0});
+    unsigned deleted=FLAGS_DELETED;
+    count=5;
+    glm::mat4 layer(1);
+    layer[0][0]=2;
+    layer[3]=vec4(3,-1,0,1);
+    mesh_proxy::SelectionBox box{{3,-1,0},{4,1,1}};
+    mesh_proxy::BoxQuery query{};
+    auto checkMask=[&](unsigned expected) {
+        query.regions[0]=box.region();
+        check(cuMemsetD32(CUdeviceptr(selected),0,1));
+        launch(module,"selectProxyBoxes",1,32,{&count,&positions,&flags,&deleted,&layer,&query,&mask,&selected});
+        unsigned bits=0;
+        for (unsigned i=0;i<count;++i) bits|=unsigned(read(mask+i))<<i;
+        if (bits!=expected || read(selected)!=unsigned(std::popcount(expected)))
+            throw std::runtime_error("GPU box preview mask or unique count");
+    };
+    query.count=1;
+    checkMask(0b00011);
+    box.setRotation(glm::mat3(vec3(0,1,0),vec3(-1,0,0),vec3(0,0,1)));
+    checkMask(0b00101);
+    box.size.x=1;
+    checkMask(0b00001);
+    box.center.x+=10;
+    checkMask(0);
+    box.center.x-=10;
+    query.count=2;
+    query.regions[1]=mesh_proxy::SelectionBox{{3,-1,1.5f},{1,1,4}}.region();
+    checkMask(0b10001);
+    if (read(flags)!=FLAGS_SELECTED || read(flags+3)!=FLAGS_DELETED)
+        throw std::runtime_error("Box preview modified source flags");
 }

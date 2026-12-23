@@ -8,7 +8,7 @@
 
 ```powershell
 cmake -S . -B build -DSPLATSHOP_BUILD_MESH_PROXY_TESTS=ON -DSPLATSHOP_BUILD_HYBRID_SCENE_TESTS=ON
-cmake --build build --config Release --parallel 5 --target SplatEditor mesh_proxy_tests hybrid_render_tests
+cmake --build build --config Release --parallel 5 --target SplatEditor mesh_proxy_tests mesh_proxy_gizmo_tests hybrid_render_tests
 ctest --test-dir build -C Release -R mesh_proxy --output-on-failure
 $ply = 'E:\CloudPointTest\data\models\truck\point_cloud\iteration_30000\point_cloud.ply'
 .\build\Release\SplatEditor.exe --mesh-proxy-demo examples/mesh_proxy/truck.json $ply
@@ -23,13 +23,40 @@ $ply = 'E:\CloudPointTest\data\models\truck\point_cloud\iteration_30000\point_cl
 ## 在编辑器里操作
 
 1. 选中已加载、可见且未锁定的静态高斯图层。在完整场景中可先用框选、笔刷或 GaussianSelector 选取物体。
-2. 打开 **Dev → Open Mesh Proxy**。只处理选区时勾选 **Selected splats only**，然后点击 **Build proxy**。网格分辨率默认 64，数值越高，细节和计算开销通常越大。提取结果为空时可降低 **Opacity**。
+2. 打开 **Dev → Open Mesh Proxy**。选择 **Entire layer** 处理整个图层，**Selected splats only** 使用已有选区，**3D Bounding Box** 可在视口中直接圈定物体。点击 **Build proxy** 开始构建。网格分辨率默认 64，数值越高，细节和计算开销通常越大。提取结果为空时可降低 **Opacity**。
 3. 用 **Wireframe** 查看外壳。在 **Deform** 中调节弯曲、扭转、波浪或拉伸。鼠标悬停在表面后按 **P** 选择附近的网格顶点，用 **Offset** 和 **Falloff** 控制局部位移与范围。取消 **Fixed exterior distance** 可以对照简单的重心坐标外推。
 4. 在 **Directional light** 中调节光照强度、方向、颜色和环境光。**Self shadows** 控制自阴影。**Cast onto unbound splats** 允许同一图层内未参与形变的高斯接收阴影。
 5. 也可从 **External proxy (OBJ)** 导出网格，外部编辑顶点位置后重新载入。须保留局部坐标系、顶点顺序、面顺序和三角形绕序。载入后用 **Reset preview** 恢复面板形变。
 6. **Reset preview** 保留绑定并清除形变与光照。**Discard** 或关闭面板会放弃预览。**Keep as new layer** 将预览保存成完整的新图层并隐藏原图层，可用 Ctrl+Z 撤销。保存工程或导出前请先保留新图层。绑定本身仅存在于当前预览会话。
 
 预览会复制整层高斯及其球谐系数，需要额外显存。建立绑定后如果对原图层执行改写数据或重排索引的操作，需要重新构建代理。
+
+## 用 3D 包围盒选择物体
+
+在普通场景中，选中静态高斯图层，打开 **Dev → Open Mesh Proxy → 3D Bounding Box**。初始盒子位于相机的环绕中心，大小随观察距离调整。使用单视口，关闭 Camera Studio 及 SoA、带宽和片元诊断模式。
+
+要直接调整 Truck 的五个预设盒子，在仓库根目录执行以下命令。编辑器停留在选区预览，首次预览截图保存在 `build/mesh-proxy/results/box.png`。
+
+```powershell
+$ply = 'E:\CloudPointTest\data\models\truck\point_cloud\iteration_30000\point_cloud.ply'
+.\build\Release\SplatEditor.exe --mesh-proxy-box examples/mesh_proxy/truck.json $ply
+```
+
+| 操作 | 效果 |
+|---|---|
+| **T** / **Move** | 拖动箭头沿轴移动，拖动中心在屏幕平面内移动 |
+| **R** / **Rotate** | 拖动圆环旋转当前盒子 |
+| **S** / **Scale** | 拖动单轴改变对应边长，水平拖动中心等比缩放 |
+| **P** | 将盒子中心放到鼠标下的场景表面 |
+| **Center / Degrees / Size** | 分别微调世界坐标中心、欧拉角度数和局部三轴完整边长。可用 Ctrl + 单击输入数值 |
+| **At view target / Frame box / Align axes** | 在当前观察中心重建盒子、移动相机查看当前盒子、清除旋转 |
+| **Add / Remove / Reset all** | 增减盒子或恢复打开工具时的初始配置，最多 16 个盒子 |
+
+黄色线框为当前编辑的盒子。用 **Box** 下拉框切换，Truck 的 Box 1 覆盖车身，Box 2–5 补足轮胎。多个盒子取并集。绿色高亮和实时数量包含所有盒子内未删除的高斯，重叠区域只计一次。按高斯中心在三维空间中的位置判断，遮挡面背后的高斯也参与选取。关闭 **Highlight inside** 只隐藏高亮。
+
+盒选预览使用独立的 GPU 掩码，保留图层原有的选区、颜色和变换。**Build proxy** 直接读取预览掩码，空选区不能构建。构建后用 **Edit boxes** 丢弃当前形变并返回原来的盒子。关闭面板、切换选区模式或图层会结束盒选。盒子仅在本次会话内保留。
+
+自动化测试 `mesh_proxy_gizmo` 在 ImGui 中回放鼠标拖动，`mesh_proxy_gpu` 检查图层变换、重叠、删除标志和空选区。运行 `--mesh-proxy-demo` 时，程序使用相同的 GPU 掩码构建代理，并在 `validation.json` 的 `boxSelectionMismatches` 字段记录与原始 CPU 包围盒逐行比对的差异数。
 
 ## 论文方法与实现选择
 

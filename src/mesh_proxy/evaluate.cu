@@ -1,6 +1,22 @@
 #include "src/mesh_proxy/Deformation.h"
+#include "src/mesh_proxy/SelectionBox.h"
 
 using namespace mesh_proxy;
+
+// No writes to the layer. Build proxy consumes exactly this preview mask.
+extern "C" __global__ void selectProxyBoxes(unsigned count, const vec3* positions,
+    const unsigned* flags, unsigned deletedFlag, glm::mat4 modelToWorld, BoxQuery query,
+    unsigned char* mask, unsigned* selected) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    bool inside = false;
+    if (i < count) {
+        inside = !(flags[i] & deletedFlag) &&
+            query.contains(vec3(modelToWorld * vec4(positions[i], 1)));
+        mask[i] = inside;
+    }
+    unsigned votes = __ballot_sync(0xffffffffu, inside);
+    if ((threadIdx.x & 31u) == 0 && votes) atomicAdd(selected, __popc(votes));
+}
 
 // Shadow receivers are the other splats in this layer. The object rows are
 // overwritten by evaluateProxy immediately afterwards on the same stream.

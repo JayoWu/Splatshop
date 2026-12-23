@@ -24,6 +24,7 @@ using std::min;
 constexpr float Infinity = std::numeric_limits<float>::infinity();
 #include "HostDeviceInterface.h"
 #include "mesh_proxy/Deformation.h"
+#include "mesh_proxy/SelectionBox.h"
 
 namespace {
 

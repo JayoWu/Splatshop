@@ -178,8 +178,9 @@ int main(int argc, char** argv) {
 
 	vector<fs::path> paths;
 	for (int i = 1; i < argc; ++i) {
-		if (fs::path(argv[i]) == "--mesh-proxy-demo" && i+1 < argc)
-			editor->meshProxy.demo(fs::path(argv[++i]));
+		const bool box = fs::path(argv[i]) == "--mesh-proxy-box";
+		if ((box || fs::path(argv[i]) == "--mesh-proxy-demo") && i+1 < argc)
+			editor->meshProxy.demo(fs::path(argv[++i]),box);
 		else paths.emplace_back(argv[i]);
 	}
 	if (paths.empty() && fs::exists("./splatmodels/scene.json"))

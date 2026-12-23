@@ -197,6 +197,7 @@ void drawsplats_perspectiveCorrect_concurrent(
 
 			mat4 world = scene->world->transform;
 			GaussianData data = node->dmng.data;
+			if(scene == &editor->scene && !target.target.cameraPreview) data.meshProxyMask = editor->meshProxy.previewMask(node);
 
 			ColorCorrection colorCorrection;
 			if(node->selected){
@@ -208,7 +209,7 @@ void drawsplats_perspectiveCorrect_concurrent(
 				&editor->launchArgs,
 				&target, 
 				&colorCorrection, 
-				&node->dmng.data, 
+				&data,
 				// out
 				&target.cptr_numVisibleSplats,
 				&target.cptr_numFragments, 
@@ -424,6 +425,7 @@ void drawsplats_3dgs_concurrent(
 
 			mat4 world = scene->world->transform;
 			GaussianData data = node->dmng.data;
+			if(scene == &editor->scene && !target.target.cameraPreview) data.meshProxyMask = editor->meshProxy.previewMask(node);
 			#ifdef SPLATSHOP_ENABLE_GAUSSIAN_SELECTOR
 			if(!target.target.cameraPreview && editor->gaussianSelector)
 				editor->gaussianSelector->configureGaussianData(node, data);
@@ -680,6 +682,7 @@ void drawsplats_3dgs_concurrent_sortfree(
 
 			node->dmng.data.transform = node->transform_global;
 			GaussianData data = node->dmng.data;
+			if(scene == &editor->scene && !target.target.cameraPreview) data.meshProxyMask = editor->meshProxy.previewMask(node);
 			ColorCorrection colorCorrection;
 			if(node->selected) colorCorrection = editor->settings.colorCorrection;
 
@@ -687,7 +690,7 @@ void drawsplats_3dgs_concurrent_sortfree(
 				&editor->launchArgs,
 				&target,
 				&colorCorrection,
-				&node->dmng.data,
+				&data,
 				&target.cptr_numVisibleSplats,
 				&target.cptr_numFragments,
 				&target.virt_numTilefragments_splatwise->cptr,

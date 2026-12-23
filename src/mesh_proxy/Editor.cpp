@@ -1,5 +1,6 @@
 #include "SplatEditor.h"
 #include "Demo.h"
+#include "BoxTool.h"
 
 #include <future>
 #include <chrono>
@@ -11,31 +12,6 @@ using Clock=std::chrono::steady_clock;
 double seconds(Clock::time_point start) {
     return std::chrono::duration<double>(Clock::now()-start).count();
 }
-void checkProxyCuda(CUresult code) {
-    if (code==CUDA_SUCCESS) return;
-    const char* text=nullptr;
-    cuGetErrorString(code,&text);
-    throw std::runtime_error(text?text:"CUDA error in Mesh Proxy");
-}
-template<class T> std::vector<T> download(const T* buffer,size_t count) {
-    std::vector<T> values(count);
-    checkProxyCuda(cuMemcpyDtoH(values.data(),reinterpret_cast<CUdeviceptr>(buffer),count*sizeof(T)));
-    return values;
-}
-struct BufferGPU {
-    CUdeviceptr ptr=0;
-    size_t bytes=0;
-    BufferGPU()=default;
-    BufferGPU(const BufferGPU&)=delete;
-    BufferGPU& operator=(const BufferGPU&)=delete;
-    ~BufferGPU() { if (ptr) cuMemFree(ptr); }
-    template<class T> void upload(const std::vector<T>& values) {
-        size_t size=values.size()*sizeof(T);
-        if (!ptr) { checkProxyCuda(cuMemAlloc(&ptr,size)); bytes=size; }
-        if (size!=bytes) throw std::logic_error("Proxy size changed");
-        checkProxyCuda(cuMemcpyHtoD(ptr,values.data(),bytes));
-    }
-};
 CudaModularProgram& evaluator() {
     static CudaModularProgram program(std::vector<std::string>{"./src/mesh_proxy/evaluate.cu"});
     if (!program.kernels.contains("evaluateProxy")) throw std::runtime_error("Cannot compile Mesh Proxy CUDA kernel");
@@ -49,7 +25,7 @@ struct Prepared {
     double extraction=0,binding=0;
 };
 
-Prepared capture(const SNSplats& node,bool selectedOnly,const Demo* demo) {
+Prepared capture(const SNSplats& node,bool selectedOnly,const std::vector<unsigned char>& mask) {
     Prepared result;
     auto& data=node.dmng.data;
     constexpr size_t batch=65536;
@@ -62,7 +38,7 @@ Prepared capture(const SNSplats& node,bool selectedOnly,const Demo* demo) {
         auto color=download(data.color+start,n);
         for (size_t i=0;i<n;++i) {
             if (flags[i]&FLAGS_DELETED || (selectedOnly && !(flags[i]&FLAGS_SELECTED))) continue;
-            if (demo && !demo->includes(position[i])) continue;
+            if (!mask.empty() && !mask[start+i]) continue;
             result.rows.push_back({position[i],scale[i],rotation[i],Color::normalize(color[i].a),unsigned(start+i)});
             result.colors.push_back(color[i]);
         }
@@ -180,7 +156,8 @@ struct Session {
 } // namespace
 
 struct Editor::State {
-    bool show=false, selectedOnly=false, cancelled=false;
+    bool show=false, selectedOnly=false, cancelled=false, boxVisible=false;
+    std::unique_ptr<BoxTool> boxes;
     Settings settings;
     std::weak_ptr<SNSplats> source;
     uint64_t epoch=0, revision=0;
@@ -188,14 +165,26 @@ struct Editor::State {
     std::future<Prepared> job;
     std::unique_ptr<Session> session;
     std::unique_ptr<Demo> run;
+    std::unique_ptr<Demo> boxCapture;
     std::string message;
     char path[512]="mesh-proxy.obj";
 
+    bool choosing() const { return show && boxes && !session && !job.valid(); }
+    void chooseBoxes(SplatEditor& e,const std::shared_ptr<SNSplats>& node,std::vector<SelectionBox> initial) {
+        auto tool=std::make_unique<BoxTool>(node,std::move(initial));
+        e.setAction(nullptr);
+        boxes=std::move(tool);
+        selectedOnly=false;
+        message.clear();
+    }
     void start(SplatEditor& e) {
         auto node=std::dynamic_pointer_cast<SNSplats>(e.getSelectedNode());
         if (!node || !node->visible || node->locked || node->splats || !node->dmng.data.count)
             throw std::runtime_error("Select a loaded, visible, unlocked static 3DGS layer.");
-        auto captured=capture(*node,selectedOnly,run.get());
+        std::vector<unsigned char> mask;
+        if (boxes) mask=boxes->snapshot(*node);
+        auto captured=capture(*node,selectedOnly,mask);
+        boxCapture.reset();
         source=node;
         epoch=node->indexEpoch;
         revision=node->contentRevision;
@@ -212,12 +201,15 @@ struct Editor::State {
             return std::move(result);
         });
     }
-    void discard() {
+    void discard(bool editBoxes=false) {
         cancelled=true;
         if (auto node=source.lock()) node->renderOverride.reset();
         source.reset();
         session.reset();
         run.reset();
+        boxCapture.reset();
+        if (!editBoxes) boxes.reset();
+        boxVisible=false;
     }
     void keep(SplatEditor& e) {
         auto node=source.lock();
@@ -251,10 +243,11 @@ struct Editor::State {
 Editor::Editor() : state(std::make_unique<State>()) {}
 Editor::~Editor()=default;
 void Editor::open() { state->show=true; }
-void Editor::demo(const std::filesystem::path& recipe) {
+void Editor::demo(const std::filesystem::path& recipe,bool interactiveBox) {
     open();
     try {
         state->run=std::make_unique<Demo>(recipe);
+        state->run->interactiveBox=interactiveBox;
         state->settings=state->run->settings;
     } catch (const std::exception& err) {
         state->message=err.what();
@@ -262,8 +255,22 @@ void Editor::demo(const std::filesystem::path& recipe) {
     }
 }
 
+bool Editor::handleDesktopInput(SplatEditor& e) {
+    auto& s=*state;
+    if (!s.choosing()) return false;
+    auto node=std::dynamic_pointer_cast<SNSplats>(e.getSelectedNode());
+    return s.boxes->matches(node.get()) && s.boxes->input(e);
+}
+
+const unsigned char* Editor::previewMask(const SNSplats* node) const {
+    auto& s=*state;
+    if (!s.boxVisible || !s.choosing() || !s.boxes->highlighting()) return nullptr;
+    return s.boxes->mask(node);
+}
+
 void Editor::update(SplatEditor& e) {
     auto& s=*state;
+    s.boxVisible=false;
     try {
         if (s.run && s.run->stage<0) {
             auto node=std::dynamic_pointer_cast<SNSplats>(e.getSelectedNode());
@@ -271,7 +278,27 @@ void Editor::update(SplatEditor& e) {
             // Allow the importer's one-time camera framing to finish first.
             if (s.run->stage==-2) { ++s.run->stage; return; }
             s.run->setup(e,*node);
-            s.start(e);
+            std::vector<SelectionBox> initial{SelectionBox::bounds(s.run->lo,s.run->hi)};
+            for (auto& part:s.run->extra) initial.push_back(SelectionBox::bounds(part.min,part.max));
+            s.chooseBoxes(e,node,std::move(initial));
+            if (s.run->interactiveBox) {
+                // Leave room for both side panels and the projected corners.
+                Runtime::controls->radius = s.run->radius*1.65f;
+                s.boxCapture=std::move(s.run);
+            }
+        }
+        if (s.choosing()) {
+            auto node=std::dynamic_pointer_cast<SNSplats>(e.getSelectedNode());
+            if (!s.boxes->matches(node.get()))
+                throw std::runtime_error("Box source changed. Choose 3D Bounding Box again.");
+            if (s.run) {
+                s.boxes->refresh(*node,evaluator());
+                s.start(e);
+            } else if (!BoxTool::unavailable(e)) {
+                s.boxes->refresh(*node,evaluator());
+                s.boxes->draw();
+                s.boxVisible=true;
+            }
             return;
         }
         if (!s.session && !s.job.valid()) return;
@@ -285,7 +312,14 @@ void Editor::update(SplatEditor& e) {
             throw std::runtime_error("Source changed. Build a new proxy.");
         if (s.job.valid()) {
             if (s.job.wait_for(std::chrono::seconds(0))!=std::future_status::ready) return;
-            s.session=std::make_unique<Session>(s.job.get(),*target);
+            try {
+                s.session=std::make_unique<Session>(s.job.get(),*target);
+            } catch (const std::exception& err) {
+                s.message=err.what();
+                println(stderr,"Mesh Proxy: {}",s.message);
+                s.discard(s.boxes && !s.run);
+                return;
+            }
             s.message.clear();
             target->renderOverride=s.session->view;
         }
@@ -298,6 +332,18 @@ void Editor::update(SplatEditor& e) {
         println(stderr,"Mesh Proxy: {}",s.message);
         s.discard();
     }
+}
+
+void Editor::afterGui(SplatEditor& e) {
+    auto& s=*state;
+    if (!s.boxCapture || !s.choosing() || !s.boxVisible || ++s.boxCapture->warmup<12) return;
+    try {
+        s.boxCapture->capture(e,"box");
+    } catch (const std::exception& err) {
+        s.message=err.what();
+        println(stderr,"Mesh Proxy box demo: {}",s.message);
+    }
+    s.boxCapture.reset();
 }
 
 void Editor::afterRender(SplatEditor& e) {
@@ -377,12 +423,24 @@ void Editor::panel(SplatEditor& e) {
             auto node=std::dynamic_pointer_cast<SNSplats>(e.getSelectedNode());
             if (node) ImGui::TextWrapped("%s  /  %u splats",node->name.c_str(),node->dmng.data.count);
             else ImGui::TextWrapped("Select a static Gaussian layer in Layers.");
-            ImGui::TextWrapped("Use a single object or select a region to exclude the background.");
-            ImGui::Checkbox("Selected splats only",&s.selectedOnly);
+            if (ImGui::RadioButton("Entire layer",!s.boxes && !s.selectedOnly)) {
+                s.boxes.reset(); s.boxCapture.reset(); s.selectedOnly=false; s.message.clear();
+            }
+            ImGui::SameLine();
+            if (ImGui::RadioButton("Selected splats only",s.selectedOnly)) {
+                s.boxes.reset(); s.boxCapture.reset(); s.selectedOnly=true; s.message.clear();
+            }
+            if (ImGui::RadioButton("3D Bounding Box",s.boxes!=nullptr) && !s.boxes)
+                s.chooseBoxes(e,node,{BoxTool::atViewTarget()});
+            if (s.boxes) s.boxes->panel(e);
             int level=s.settings.resolution==32?0:s.settings.resolution==64?1:2;
             if (ImGui::Combo("Grid",&level,"32\0" "64\0" "128\0")) s.settings.resolution=32<<level;
             ImGui::SliderFloat("Opacity",&s.settings.threshold,0.02f,0.95f);
-            if (ImGui::Button("Build proxy")) s.start(e);
+            bool canBuild=!s.boxes || (s.boxVisible && s.boxes->ready() && !BoxTool::unavailable(e));
+            if (!canBuild) ImGui::PushStyleVar(ImGuiStyleVar_Alpha,ImGui::GetStyle().Alpha*0.4f);
+            bool build=ImGui::Button("Build proxy",ImVec2(-1,26));
+            if (!canBuild) ImGui::PopStyleVar();
+            if (build && canBuild) s.start(e);
         } else {
             auto& a=*s.session;
             auto& data=a.data;
@@ -399,6 +457,10 @@ void Editor::panel(SplatEditor& e) {
             else if (!a.dirty) {
                 ImGui::SameLine();
                 if (ImGui::Button("Keep as new layer")) s.keep(e);
+            }
+            if (s.session && s.boxes) {
+                if (ImGui::Button("Edit boxes")) { s.discard(true); s.message.clear(); }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Discard deformation and adjust the same boxes.");
             }
             if (s.session) {
                 auto& edit=a.edit;

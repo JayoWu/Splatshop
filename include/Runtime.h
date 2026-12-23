@@ -85,6 +85,8 @@ struct Runtime{
 	inline static int totalTileFragmentCount;
 
 	inline static glm::dvec2 mousePosition = {0.0, 0.0};
+	// GLFW event coordinates, before the next frame polls the latest cursor.
+	inline static glm::vec2 leftPressPosition{-1.0f, -1.0f};
 	inline static int mouseButtons = 0;
 
 	inline static int64_t numVisibleSplats = 0;

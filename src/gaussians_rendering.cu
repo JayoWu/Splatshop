@@ -761,7 +761,9 @@ void kernel_stageSplats(
 	if (!model.tsogDC) color = applyColorCorrection(color, colorCorrection);
 
 	uint32_t flags = model.flags[splatIndex];
-	if(target.cameraPreview) flags &= ~(FLAGS_SELECTED | FLAGS_HIGHLIGHTED | FLAGS_HIGHLIGHTED_NEGATIVE);
+	if(target.cameraPreview || model.meshProxyMask) flags &= ~(FLAGS_SELECTED | FLAGS_HIGHLIGHTED | FLAGS_HIGHLIGHTED_NEGATIVE);
+	if(model.meshProxyMask && model.meshProxyMask[splatIndex])
+		color = mix(color, vec4(0.07f, 1.0f, 0.50f, color.a), 0.56f);
 
 	{ // HANDLE FLAGS
 
@@ -991,7 +993,9 @@ void kernel_stageSplats_perspectivecorrect(
 	if (!model.tsogDC) color = applyColorCorrection(color, colorCorrection);
 
 	uint32_t flags = model.flags[splatIndex];
-	if(target.cameraPreview) flags &= ~(FLAGS_SELECTED | FLAGS_HIGHLIGHTED | FLAGS_HIGHLIGHTED_NEGATIVE);
+	if(target.cameraPreview || model.meshProxyMask) flags &= ~(FLAGS_SELECTED | FLAGS_HIGHLIGHTED | FLAGS_HIGHLIGHTED_NEGATIVE);
+	if(model.meshProxyMask && model.meshProxyMask[splatIndex])
+		color = mix(color, vec4(0.07f, 1.0f, 0.50f, color.a), 0.56f);
 
 	{ // HANDLE FLAGS
 
