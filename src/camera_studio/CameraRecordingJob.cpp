@@ -30,7 +30,7 @@ void CameraRecordingJob::start(const std::filesystem::path& outputFile, CameraPa
 	float frames = std::ceil(snapshot.duration() * output.fps);
 	if(!std::isfinite(frames) || double(frames) > std::numeric_limits<uint32_t>::max())
 		throw std::runtime_error("Camera path is too long to record.");
-	impl->writer.open(outputFile, output.width, output.height, output.fps);
+	impl->writer.open(outputFile, output.width, output.height, output.fps, output.overwriteVideo);
 	impl->path = std::move(snapshot);
 	impl->output = output;
 	impl->frameTotal = std::max(2u, uint32_t(frames));

@@ -1,6 +1,7 @@
 #include "SplatEditor.h"
 #include "mesh_proxy/Control.h"
 #include "Tools.h"
+#include "BoxArguments.h"
 
 namespace splat_mcp {
 namespace {
@@ -32,18 +33,6 @@ Json status(SplatEditor& e) {
             {"color",vec(l.color)},{"shadows",l.shadows},{"cast",l.cast}};
     }
     return result;
-}
-
-SelectionBox parseBox(const Json& b) {
-    SelectionBox box{readVec(b.at("center")),readVec(b.at("size"))};
-    if (b.contains("degrees")) {
-        auto angles=readVec(b.at("degrees"));
-        glm::vec3 scale(1);
-        glm::mat4 matrix(1);
-        ImGuizmo::RecomposeMatrixFromComponents(&box.center.x,&angles.x,&scale.x,&matrix[0][0]);
-        box.setRotation(glm::mat3(matrix));
-    }
-    return box;
 }
 
 void updatePreview(Preview& a,const Json& p) {

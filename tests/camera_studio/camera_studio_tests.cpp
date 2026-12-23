@@ -271,6 +271,13 @@ void testSafeSave() {
     TemporaryDirectory directory; const auto file = directory.path / "existing.json";
     CameraPathDocument original{straightPath(), smallOutput()};
     saveCameraPath(file, original); const auto before = readBytes(file);
+    auto alternate = original;
+    alternate.output.fps = 11;
+    expectFailure([&] { saveCameraPath(file, alternate, false); }, "Exclusive save rejects existing path");
+    check(readBytes(file) == before, "Exclusive save preserves existing path");
+    const auto fresh = directory.path / "fresh.json";
+    saveCameraPath(fresh, alternate, false);
+    check(loadCameraPath(fresh).output.fps == 11, "Exclusive save writes a fresh path");
     auto invalid = original; invalid.path.keys[0].position.x = std::numeric_limits<float>::infinity();
     expectFailure([&] { saveCameraPath(file, invalid); }, "Save rejects non-finite pose");
     check(readBytes(file) == before, "Invalid save preserves existing file");

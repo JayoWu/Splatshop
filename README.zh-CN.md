@@ -8,7 +8,7 @@ Splatshop 是一款基于 CUDA 的高斯模型编辑器，可用来清理重建�
 
 Windows 版可从顶部 **AI Assistant** 打开独立助手，选择 Codex 登录、OpenAI API Key 或自定义 Base URL，用中文控制编辑器。每次修改场景或发送视口截图前都需要确认。[配置、权限与示例](docs/ai_assistant/usage.md#中文指南)
 
-通过 **Dev → MCP / Agent control → Start local MCP**，Agent 可以读取当前场景、拾取深度、管理图层、编辑高斯选区、操作 GaussianSelector 和 Mesh Proxy、控制相机及 TSOG 播放。配置输出目录后还可以保存、打开工程和导出 PLY。[MCP 接入、权限与示例](docs/mcp/usage.md)
+通过 **Dev → MCP / Agent control → Start local MCP**，Agent 可以读取当前场景、拾取深度、管理图层、用笔刷或几何范围选择高斯、绘制与调色、三点配准、操作 GaussianSelector 和 Mesh Proxy、编辑相机关键帧及控制 TSOG 播放。配置输出目录后还可以保存和打开工程及相机轨迹、导出 PLY 和录制 AVI。[MCP 接入、权限与示例](docs/mcp/usage.md)
 
 ## 编译与启动
 

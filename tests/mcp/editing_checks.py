@@ -151,12 +151,15 @@ def exercise_edits(c, root, layer, names, wait_for):
     assert ids() == [x["id"] for x in expected]
     c.call("layer_delete", id=key)
     c.call("camera_set", radius=2.)
+    if "camera_fov" in names:
+        c.call("camera_fov", degrees=73 if original["camera"]["fovY"] != 73 else 62)
     # Legacy projects have only a camera in scene.json and discover layers in splats/.
     legacy = root/"legacy"
     (legacy/"splats").mkdir(parents=True)
     (legacy/"assets").mkdir()
     shutil.copyfile(root/"initial.ply", legacy/"splats"/"saved.ply")
-    (legacy/"scene.json").write_text(json.dumps({"camera": original["camera"]}))
+    legacy_camera = {k: original["camera"][k] for k in ("radius", "yaw", "pitch", "target")}
+    (legacy/"scene.json").write_text(json.dumps({"camera": legacy_camera}))
     c.call("scene_open", path="legacy/scene.json", replace=True)
     legacy_layer = wait_for(lambda: c.read("scene/state")["layers"][0], lambda s: not s["loading"])
     assert legacy_layer["count"] == applied and legacy_layer["name"] == "saved"
@@ -170,6 +173,8 @@ def exercise_edits(c, root, layer, names, wait_for):
             assert old.get(field) == new.get(field), (field, old, new)
     for field in ("radius", "yaw", "pitch", "target"):
         assert state["camera"][field] == original["camera"][field]
+    if "camera_fov" in names:
+        assert state["camera"]["fovY"] == original["camera"]["fovY"]
     # Check the first available frame too. SH color caching must not change depth.
     picks = [c.call("depth_pick", x=.5, y=.5) for _ in range(4)]
     for probe in picks:

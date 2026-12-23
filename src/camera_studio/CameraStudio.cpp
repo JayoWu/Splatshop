@@ -39,6 +39,12 @@ struct CameraStudio::Impl {
     std::unique_ptr<CameraStudioHost> host;
     CameraSession session;
     CameraRecordingJob recordingJob;
+    std::string recordingState = "idle";
+    void requireEditable() const {
+        if (!active() || shutDown || recordingJob.active() || editingMain || gizmoGesture || navGesture)
+            throw std::runtime_error("Open Camera Studio and finish recording or camera gestures first.");
+    }
+    void beginRecording(const fs::path& path, CameraOutputSettings output);
     bool shutDown = false;
     bool editorOpen = false, previewOpen = false;
     bool followMain = false, editingMain = false, navGesture = false, gizmoGesture = false;
@@ -110,7 +116,62 @@ bool CameraStudio::isOpen() const { return impl->active(); }
 CameraStudio::State CameraStudio::inspect() const {
     auto& session=impl->session;
     return {isOpen(),impl->recordingJob.active(),session.playing,int(session.path.keys.size()),
-            session.playhead,session.path.duration()};
+            session.playhead,session.path.duration(),session.selected,
+            impl->recordingJob.frameCount(),impl->recordingJob.totalFrames(),impl->recordingState};
+}
+
+CameraPathDocument CameraStudio::document() const {
+    return {impl->session.path,impl->session.output};
+}
+
+void CameraStudio::replaceDocument(CameraPathDocument doc) {
+    impl->requireEditable();
+    validateCameraPathDocument(doc);
+    doc.output.overwriteVideo=impl->session.output.overwriteVideo;
+    impl->session.replaceDocument(std::move(doc.path),doc.output);
+}
+
+void CameraStudio::updateKeyframe(int index,CameraKeyframe key) {
+    impl->requireEditable();
+    auto doc=document();
+    doc.path.keys.at(index)=key;
+    validateCameraPathDocument(doc);
+    key.orientation=cameraNormalizeQuaternion(key.orientation);
+    auto& s=impl->session;
+    s.checkpoint();
+    s.path.keys[index]=key;
+    s.select(index);
+    s.changed();
+}
+
+void CameraStudio::eraseKeyframe(int index) {
+    impl->requireEditable();
+    auto& s=impl->session;
+    if (index<0 || index>=int(s.path.keys.size())) throw std::invalid_argument("Unknown keyframe index.");
+    s.select(index);
+    s.eraseSelected();
+}
+
+void CameraStudio::configureOutput(CameraOutputSettings output) {
+    impl->requireEditable();
+    auto& s=impl->session;
+    validateCameraPathDocument({s.path,output});
+    output.overwriteVideo=s.output.overwriteVideo;
+    s.checkpoint();
+    s.output=output;
+}
+
+void CameraStudio::recordVideo(const fs::path& newFile) {
+    impl->requireEditable();
+    auto output=impl->session.output;
+    output.overwriteVideo=false;
+    impl->beginRecording(newFile,output);
+}
+
+void CameraStudio::stopVideo() {
+    if (!impl->recordingJob.active()) throw std::runtime_error("No active recording.");
+    impl->stopRecording(false);
+    if (impl->recordingState=="failed") throw std::runtime_error("Video finalization failed.");
 }
 
 void CameraStudio::addCurrentCamera() {
@@ -319,7 +380,10 @@ void CameraStudio::render() {
         }
     } catch(const std::exception& error) {
         std::string message = error.what();
-        if(s.recordingJob.active()) s.stopRecording(false);
+        if(s.recordingJob.active()) {
+            s.stopRecording(false);
+            s.recordingState="failed";
+        }
         s.previewTexture = 0;
         s.status = message;
     }
@@ -488,21 +552,30 @@ void CameraStudio::Impl::loadPath() {
     } catch(const std::exception& error) { status = error.what(); }
 }
 
+void CameraStudio::Impl::beginRecording(const fs::path& path,CameraOutputSettings output) {
+    auto mode=host->availability();
+    if(!mode.desktop || !mode.compatibleView || !mode.guiVisible)
+        throw std::runtime_error("Use the single desktop view with the GUI visible for Camera Studio recording.");
+    recordingJob.start(path,session.path,output);
+    recordingState="recording";
+    editingMain=false;
+    restoreOverview();
+    session.playing=false;
+    session.timelinePreview=true;
+    session.playhead=0;
+    previewOpen=true;
+    status="Recording AVI (MJPEG), one rendered frame at a time.";
+}
+
 void CameraStudio::Impl::startRecording() {
-    try {
-        auto mode = host->availability();
-        if(!mode.desktop || !mode.compatibleView)
-            throw std::runtime_error("Use the single desktop view for Camera Studio recording.");
-        recordingJob.start(fs::u8path(videoFile), session.path, session.output);
-        editingMain = false; restoreOverview();
-        session.playing = false; session.timelinePreview = true; session.playhead = 0;
-        previewOpen = true; status = "Recording AVI (MJPEG), one rendered frame at a time.";
-    } catch(const std::exception& error) { status = error.what(); }
+    try { beginRecording(fs::u8path(videoFile),session.output); }
+    catch(const std::exception& error) { status=error.what(); }
 }
 
 void CameraStudio::Impl::stopRecording(bool completed) {
     uint32_t frames = recordingJob.frameCount();
     bool success = recordingJob.stop(); session.playing = false;
+    recordingState = success ? (completed ? "complete" : "stopped") : "failed";
     status = success ? (completed ? "Video saved: " : "Recording stopped; partial video saved: ") +
         std::to_string(frames) + " frames." : "Video finalization failed; check available disk space.";
 }

@@ -60,9 +60,10 @@ std::shared_ptr<SceneNode> layerById(SplatEditor& e,const Json& args) {
 Json cameraState(SplatEditor& e) {
     auto& c=*Runtime::controls;
     auto studio=e.cameraStudio->inspect();
-    return {{"target",vec(c.target)},{"radius",c.radius},{"yaw",c.yaw},{"pitch",c.pitch},
+    return {{"target",vec(c.target)},{"fovY",GLRenderer::camera->fovy},{"radius",c.radius},{"yaw",c.yaw},{"pitch",c.pitch},
         {"studio",{{"open",studio.open},{"recording",studio.recording},{"playing",studio.playing},
-        {"keyframes",studio.keyframes},{"seconds",studio.seconds},{"duration",studio.duration}}}};
+        {"keyframes",studio.keyframes},{"selected",studio.selected},{"frames",studio.frames},
+        {"totalFrames",studio.totalFrames},{"recordingState",studio.recordingState},{"seconds",studio.seconds},{"duration",studio.duration}}}};
 }
 
 Json renderState(SplatEditor& e) {
@@ -130,6 +131,23 @@ void requireEditableScene(SplatEditor& e) {
         throw std::runtime_error("Finish the active editing tool or apply/cancel the selector preview first.");
 }
 
+void setLayerTransform(SplatEditor& e, const std::shared_ptr<SceneNode>& node, const mat4& m) {
+    if (node->locked) throw std::runtime_error("Layer is locked.");
+    if (std::abs(glm::determinant(mat3(m)))<1e-12f)
+        throw std::invalid_argument("Transform is singular.");
+    auto apply=[&e,node](const mat4& value) {
+        node->transform=value;
+        e.scene.updateTransformations();
+        if (auto s=std::dynamic_pointer_cast<SNSplats>(node)) {
+            s->dmng.data.transform=s->transform_global;
+            if (s->dmng.data.count) e.updateBoundingBox(s.get());
+        }
+    };
+    auto old=node->transform;
+    apply(m);
+    e.addAction({.undo=[apply,old]{apply(old);},.redo=[apply,m]{apply(m);}});
+}
+
 Registry editorTools(SplatEditor* e) {
     Registry r;
     r.resource("splatshop://scene/state","Layer IDs, bounds, loading, TSOG playback and history.",[e](const Json&){return sceneState(*e);});
@@ -156,19 +174,7 @@ Registry editorTools(SplatEditor* e) {
                 glm::mat4 m(1);
                 for (int i=0;i<3;++i) for(int j=0;j<4;++j)
                     m[j][i]=p.at("transform")[i][j].get<float>();
-                if (std::abs(glm::determinant(glm::mat3(m)))<1e-12f)
-                    throw std::invalid_argument("Transform is singular.");
-                auto old=node->transform;
-                auto apply=[e,node](const mat4& value) {
-                    node->transform=value;
-                    e->scene.updateTransformations();
-                    if (auto s=std::dynamic_pointer_cast<SNSplats>(node)) {
-                        s->dmng.data.transform=s->transform_global;
-                        if (s->dmng.data.count) e->updateBoundingBox(s.get());
-                    }
-                };
-                apply(m);
-                e->addAction({.undo=[apply,old]{apply(old);},.redo=[apply,m]{apply(m);}});
+                setLayerTransform(*e,node,m);
             }
             if (p.value("select",false)) e->setSelectedNode(node.get());
             node->visible=p.value("visible",node->visible);
@@ -249,6 +255,8 @@ Registry editorTools(SplatEditor* e) {
     editTools(r,e);
     projectTools(r,e);
     depthTool(r,e);
+    selectionTools(r,e);
+    cameraTools(r,e);
     proxyTools(r,e);
 #ifdef SPLATSHOP_ENABLE_GAUSSIAN_SELECTOR
     selectorTools(r,e);

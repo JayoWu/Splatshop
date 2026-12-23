@@ -106,6 +106,8 @@ void openSceneProject(SplatEditor& editor,const fs::path& file,bool replace) {
     });
     const auto& camera=data.at("camera");
     auto yaw=number(camera.at("yaw")), pitch=number(camera.at("pitch")), radius=number(camera.at("radius"));
+    auto fov=camera.contains("fovY") ? number(camera.at("fovY"),150) : GLRenderer::camera->fovy;
+    if (fov<5) throw std::invalid_argument("Invalid project field of view.");
     if (radius<=0) throw std::invalid_argument("Invalid project camera radius.");
     auto target=Runtime::controls->target;
     for (int i=0;i<3;i++) target[i]=number(camera.at("target").at(i));
@@ -140,4 +142,5 @@ void openSceneProject(SplatEditor& editor,const fs::path& file,bool replace) {
     c.pitch=pitch;
     c.radius=radius;
     c.target=target;
+    GLRenderer::camera->fovy=fov;
 }

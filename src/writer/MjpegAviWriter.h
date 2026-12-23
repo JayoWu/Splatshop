@@ -37,12 +37,12 @@ public:
 	bool isOpen() const { return file.is_open(); }
 	uint32_t frameCount() const { return uint32_t(index.size()); }
 
-	void open(const std::filesystem::path& path, int w, int h, int rate) {
+	void open(const std::filesystem::path& path, int w, int h, int rate, bool overwrite=true) {
 		if(isOpen()) throw std::runtime_error("A recording is already open.");
 		if(w < 16 || h < 16 || w > 4096 || h > 4096 || rate < 1 || rate > 120)
 			throw std::runtime_error("Invalid recording resolution or frame rate.");
 		width = w; height = h; fps = rate; index.clear(); maxFrameBytes = 0;
-		file.open(path, std::ios::binary | std::ios::trunc);
+		file.open(path, std::ios::binary | (overwrite ? std::ios::trunc : std::ios::noreplace));
 		if(!file) throw std::runtime_error("Cannot open video output file.");
 		fourcc("RIFF"); u32(0); fourcc("AVI ");
 		fourcc("LIST"); auto hdrlSize = position(); u32(0); fourcc("hdrl");

@@ -84,8 +84,10 @@ CameraPathDocument loadCameraPath(const fs::path& filename) {
 	std::ifstream input(filename);
 	if(!input) throw std::runtime_error("Cannot open camera path.");
 	if(fs::file_size(filename) > 4 * 1024 * 1024) throw std::runtime_error("Camera path file is too large.");
-	Json document;
-	input >> document;
+	Json document=Json::parse(input,[](int depth,Json::parse_event_t,Json&) {
+		if (depth>32) throw std::runtime_error("Camera path nesting limit exceeded.");
+		return true;
+	});
 	if(document.value("format", "") != "splatshop-camera-path" || document.value("version", 0) != 1)
 		throw std::runtime_error("Unsupported camera path format.");
 	CameraPathDocument loaded;
@@ -113,7 +115,7 @@ CameraPathDocument loadCameraPath(const fs::path& filename) {
 	return loaded;
 }
 
-void saveCameraPath(const fs::path& filename, const CameraPathDocument& document) {
+void saveCameraPath(const fs::path& filename, const CameraPathDocument& document, bool overwrite) {
 	validateCameraPathDocument(document);
 	Json encoded = {{"format", "splatshop-camera-path"}, {"version", 1},
 		{"closed", document.path.closed}, {"smooth", document.path.smooth},
@@ -134,5 +136,7 @@ void saveCameraPath(const fs::path& filename, const CameraPathDocument& document
 		if(!output) throw std::runtime_error("Cannot close camera path file.");
 	}
 	// 完整写入后才替换旧文件，失败时原有文件保持不变。
-	replaceFile(temporary.file, filename);
+	if (overwrite) replaceFile(temporary.file, filename);
+	else if (!fs::copy_file(temporary.file,filename))
+		throw std::runtime_error("Cannot create new camera path.");
 }

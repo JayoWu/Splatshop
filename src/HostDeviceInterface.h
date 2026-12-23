@@ -697,6 +697,8 @@ inline vec3 rgbToHSL(float r, float g, float b){
 	float V = M;
 	float L = (M + m) / 2.0f;          // Lightness
 
+	// Achromatic values have no hue. Avoid 0/0 before applying saturation.
+	if (C == 0.0f) return vec3(0.0f, 0.0f, L);
 	float Hh = 0.0f;
 	// first compute H in [0, 6.0]
 	if(M == r){

@@ -1,4 +1,5 @@
 #include "camera_studio/CameraStudio.h"
+#include "camera_studio/CameraPathIO.h"
 #include "camera_studio/CameraStudioHost.h"
 #include "imgui.h"
 #include "ImGuizmo.h"
@@ -146,6 +147,39 @@ void testCloseAndReopen() {
     check(calls->shutdown == 1 && calls->destroyed == 1, "Destruction does not repeat explicit shutdown");
 }
 
+void testKeyframeControl() {
+    auto calls=std::make_shared<HostCalls>();
+    CameraStudio studio(std::make_unique<MockCameraStudioHost>(calls));
+    studio.open();
+    studio.addCurrentCamera();
+    calls->camera.position.x+=2;
+    studio.addCurrentCamera();
+    const auto original=studio.document();
+    auto key=original.path.keys[0];
+    key.secondsToNext=1.5f;
+    key.fovy=60;
+    key.orientation=glm::quat(2,0,0,0);
+    studio.updateKeyframe(0,key);
+    check(studio.inspect().duration==1.5f && studio.document().path.keys[0].orientation.w==1.f,
+          "Updated keyframe is normalized and recalculates duration");
+    auto invalid=key;
+    invalid.fovy=170;
+    bool rejected=false;
+    try { studio.updateKeyframe(0,invalid); } catch(const std::exception&) { rejected=true; }
+    check(rejected && studio.document().path.keys[0].fovy==60, "Validation is atomic");
+    studio.eraseKeyframe(0);
+    check(studio.inspect().keyframes==1 && studio.inspect().selected==0, "Deletion updates selection");
+    studio.replaceDocument(original);
+    auto output=original.output;
+    output.width=640;
+    studio.configureOutput(output);
+    check(studio.document().output.width==640 && studio.inspect().keyframes==2, "Restore and configure output");
+    studio.close();
+    rejected=false;
+    try { studio.eraseKeyframe(0); } catch(const std::exception&) { rejected=true; }
+    check(rejected && studio.inspect().keyframes==2, "Closed studio prevents changes");
+}
+
 void testDestructorFallback() {
     const auto calls = std::make_shared<HostCalls>();
     {
@@ -200,6 +234,7 @@ int main() {
     std::cerr << std::unitbuf;
     const std::array tests{
         std::pair{"close/reopen and terminal shutdown", &testCloseAndReopen},
+        std::pair{"keyframe control", &testKeyframeControl},
         std::pair{"destructor cleanup fallback", &testDestructorFallback},
         std::pair{"preview through mock host", &testPreviewThroughHost},
     };

@@ -15,7 +15,7 @@ The March 2025 Windows binary is an upstream release. Build this fork from sourc
 ### Features
 
 - **AI Assistant** on Windows connects to Codex through ChatGPT sign-in, the OpenAI API, or a custom OpenAI-compatible endpoint. Open **AI Assistant** in the menu, choose a model and review each proposed edit or viewport capture. [Setup and privacy](docs/ai_assistant/usage.md)
-- **MCP agent control** supports project I/O, Gaussian PLY export, layer and selection edits, depth picking, GaussianSelector, Mesh Proxy, TSOG playback, Camera Studio and viewport images. Choose **Dev → MCP / Agent control → Start local MCP** to connect an existing editor. [Setup and examples](docs/mcp/usage.md)
+- **MCP agent control** supports project I/O, Gaussian PLY export, layer edits, screen and 3D selections, painting, color correction, three-point alignment, depth picking, GaussianSelector, Mesh Proxy, TSOG playback, Camera Studio keyframes, path files, AVI recording and viewport images. Choose **Dev → MCP / Agent control → Start local MCP** to connect an existing editor. [Setup and examples](docs/mcp/usage.md)
 - **Mixed scenes** combine static 3DGS, point clouds, meshes and TSOG 4DGS with a shared camera and depth-aware compositing. [Import and playback](#mixed-scene-rendering)
 - **Gaussian editing** includes brush, sphere and rectangle selection, painting, transforms, layer management, undo and redo, and Windows VR editing.
 - **GaussianSelector** uses foreground and background strokes within a screen-space ROI. [Usage guide](docs/gaussian_selector/usage.md)

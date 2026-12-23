@@ -1,6 +1,6 @@
 #include "SplatEditor.h"
 #include "EditorAccess.h"
-#include "scene/GaussianBatch.h"
+#include "GaussianScope.h"
 #include "tsog/TsogSceneNode.h"
 #include <algorithm>
 #include <limits>
@@ -8,7 +8,6 @@
 namespace splat_mcp {
 namespace {
 using Layer=std::shared_ptr<SceneNode>;
-using SplatsLayer=std::shared_ptr<SNSplats>;
 using namespace gaussian_rows;
 
 std::string nameFor(const Json& p, std::string fallback) {
@@ -30,14 +29,6 @@ Layer editable(SplatEditor& e,const Json& p,bool allowLocked=false) {
     return node;
 }
 
-void refresh(SplatEditor& e,SNSplats& node) {
-    node.dmng.data.transform=node.transform_global;
-    node.contentRevision++;
-    node.dirty=true;
-    if (node.dmng.data.count) e.updateBoundingBox(&node);
-    else node.aabb={};
-}
-
 Json append(SplatEditor& e,const Layer& layer) {
     auto previous=e.getSelectedNode();
     auto insert=[&e,layer] {
@@ -51,34 +42,6 @@ Json append(SplatEditor& e,const Layer& layer) {
         e.setSelectedNode(previous.get());
     },.redo=insert});
     return layerState(*layer);
-}
-
-struct Scope {
-    SplatsLayer layer;
-    std::vector<uint32_t> flags;
-    size_t live=0,selected=0;
-    explicit Scope(SplatsLayer node) : layer(std::move(node)) {
-        auto& d=layer->dmng.data;
-        flags=read(d.flags,d.count);
-        for (auto f:flags) if (!(f&FLAGS_DELETED)) {
-            ++live;
-            if (f&FLAGS_SELECTED) ++selected;
-        }
-    }
-};
-
-std::vector<Scope> scope(SplatEditor& e,const Json& p) {
-    requireEditableScene(e);
-    std::vector<Scope> result;
-    for (auto& node:e.scene.world->children) {
-        if (node->hidden || (p.contains("id") && p.at("id")!=node->ID)) continue;
-        auto s=std::dynamic_pointer_cast<SNSplats>(node);
-        if (!s || !s->visible || s->locked) continue;
-        if (s->splats) throw std::runtime_error("Wait for Gaussian loading to finish.");
-        result.emplace_back(s);
-    }
-    if (result.empty()) throw std::runtime_error("Expected a visible, unlocked static 3DGS layer.");
-    return result;
 }
 
 SplatsLayer combine(SplatEditor& e,const std::vector<Scope>& sources,bool selectedOnly,
@@ -183,11 +146,10 @@ Json merge(SplatEditor& e,const Json& p) {
 enum class Edit { Clear, Invert, Delete };
 
 Json changeFlags(SplatEditor& e,const Json& p,Edit op) {
-    struct Change { SplatsLayer layer; std::vector<uint32_t> rows; };
-    auto changes=std::make_shared<std::vector<Change>>();
+    auto changes=std::make_shared<FlagChanges>();
     size_t selected=0,affected=0;
     for (auto& s:scope(e,p)) {
-        Change c{s.layer};
+        FlagChange c{s.layer};
         for (size_t i=0;i<s.flags.size();++i) {
             auto f=s.flags[i];
             if (!(f&FLAGS_DELETED) && ((f&FLAGS_SELECTED) || op==Edit::Invert))
@@ -198,20 +160,7 @@ Json changeFlags(SplatEditor& e,const Json& p,Edit op) {
         if (!c.rows.empty()) changes->push_back(std::move(c));
     }
     if (op==Edit::Delete && !affected) throw std::runtime_error("No selected Gaussians.");
-    if (affected) {
-        // The changed bits are reversible. Do not touch highlight or unrelated flags.
-        auto toggle=[&e,changes,op] {
-            for (auto& c:*changes) {
-                auto& d=c.layer->dmng.data;
-                auto flags=read(d.flags,d.count);
-                for (auto i:c.rows) flags.at(i)^=FLAGS_SELECTED | (op==Edit::Delete ? FLAGS_DELETED : 0u);
-                write(d.flags,flags);
-                if (op==Edit::Delete) refresh(e,*c.layer);
-            }
-        };
-        toggle();
-        e.addAction({.undo=toggle,.redo=toggle});
-    }
+    applyFlags(e,changes,FLAGS_SELECTED | (op==Edit::Delete ? FLAGS_DELETED : 0u));
     return {{"affected",affected},{"selected",selected}};
 }
 

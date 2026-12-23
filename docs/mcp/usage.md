@@ -55,7 +55,7 @@ $ply = 'E:\CloudPointTest\data\models\truck\point_cloud\iteration_30000\point_cl
 
 ### 工程、图层与选区编辑
 
-启用 GaussianSelector 的版本共有 32 个工具和 5 个只读资源。内置 AI Assistant 与外部 MCP 客户端共用这些工具。内置助手会逐次确认写操作。外部 MCP 客户端获得配对令牌后可直接调用写操作，请只连接可信客户端。
+启用 GaussianSelector 的版本共有 49 个工具和 5 个只读资源。内置 AI Assistant 与外部 MCP 客户端共用这些工具。内置助手会逐次确认写操作。外部 MCP 客户端获得配对令牌后可直接调用写操作，请只连接可信客户端。
 
 默认不允许写文件。启动前将 `SPLATSHOP_MCP_OUTPUT_ROOT` 指向一个已存在的独立输出目录。模型导入仍使用 `SPLATSHOP_MCP_ASSET_ROOT`。以下示例在仓库根目录下启动。
 
@@ -86,6 +86,41 @@ $env:SPLATSHOP_MCP_OUTPUT_ROOT = (New-Item -ItemType Directory -Force -Path .\bu
 - 新增图层和选区编辑支持 `history_step` 撤销或重做。文件操作不进入历史。工程保存不包含撤销栈、普通选区、临时预览或 Camera Studio 轨迹。保存和导出只接受相对路径，父目录须已存在，不会覆盖文件。
 - 拾取使用最近一帧桌面单视图的测量深度，必要时使用帧缓冲深度。先关闭 Camera Studio、VR 和多视口。截图缩放后应使用归一化坐标。模型更新后先等待渲染下一帧。
 
+### P1 选择、绘制与三点配准
+
+选区工具作用于可见、未锁定的静态高斯。用 `id` 限定图层，省略时处理所有符合条件的图层。先关闭 Camera Studio 和 Mesh Proxy 预览，再结束当前的交互编辑。四个 `select_*` 工具都支持 `mode`，可以取 `replace`（默认）、`add`、`subtract` 或 `intersect`。返回的 `selected` 是操作后的选中数量，`affected` 是选中状态发生变化的数量。
+
+| 工具 | 示例与行为 |
+|---|---|
+| `select_rectangle` | `{"rect":[0.26,0.42,0.43,0.76]}` 按左、上、右、下框选。 |
+| `select_brush` | `{"points":[[0.33,0.54],[0.348,0.57]],"radiusPx":24,"mode":"add"}` 连续划过各点，单点画圆。半径始终以原始视口像素为单位。 |
+| `select_sphere` | `{"center":[0,0,0.94],"radius":0.3}` 选择世界坐标球体内的高斯中心。也可把 `depth_pick` 命中的 `world` 用作球心。 |
+| `select_box` | `{"center":[0,0,1],"size":[5.78,2.2,1.725],"degrees":[0,0,15]}` 使用世界中心、三个方向的完整边长和可选的 XYZ 旋转角。通过 `add` 合并多个框。独立于代理预览。 |
+| `selection_state` | 查询普通选区，返回总计及逐层的 `selected`、`live`、`deleted`、世界包围盒 `bounds`、包围盒中心 `center` 和均值 `centroid`。空选区位置为 `null`。指定 `id` 时也可查询锁定或隐藏的图层。 |
+| `selection_restore` | `{"id":23}` 恢复该层所有仍在内存中的软删除高斯，保留当前选区。已压实或未写入工程的数据无法恢复。 |
+| `paint_color` | `{"color":[0.9,0.2,0.1],"strength":0.6}` 将选区的基础色混合到目标 RGB，取值均为 0–1，强度默认 1。 |
+| `color_correction` | `{"brightness":10,"contrast":5,"gamma":1.1,"hue":20,"saturation":0.1,"lightness":0.02}` 与界面调色单位相同。默认只改选区，指定 `id` 和 `selectedOnly:false` 可改整层。绘色和调色保留透明度与高阶球谐系数。 |
+| `align_three_points` | `{"id":23,"points":[[0,0,0],[1,0,0],[0,1,0]]}` 与界面三点配准使用相同的点序和轴向。三个世界点需非共线，默认将平面调平并把重心移到原点。可传第二组 `targetPoints` 按重心和轴向做刚体配准。 |
+
+二维工具使用最近一帧的单视口投影，从左上角起算，默认归一化，传 `"units":"pixels"` 可用原始像素坐标。它们按高斯中心投影穿透选择，可能包含被遮挡的背景。建议先用 `selection_state` 检查，再用三维球或盒做交集。上述编辑可以用 `history_step` 撤销或重做。
+
+### P1 Camera Studio
+
+用 `camera_studio` 的 `open` 和 `add` 采集视角。编辑关键帧、载入轨迹和录制时保持面板打开，关键帧从 0 开始编号。轨迹编辑使用 Camera Studio 自己的历史。
+
+| 工具 | 示例与行为 |
+|---|---|
+| `camera_fov` | `{"degrees":55}` 设置主视口垂直视场角，范围 5–150 度。已有关键帧保留各自的视场角。 |
+| `camera_keyframes` | `{}` 列出各帧位置、XYZW 四元数、视场角、起始时间、分段时长、路径参数和录制设置。 |
+| `camera_keyframe_update` | `{"index":0,"position":[-3,-7,3],"lookAt":[0,0,0.94],"fovY":48,"secondsToNext":2}` 只修改指定字段。`quaternion` 与 `lookAt` 二选一。 |
+| `camera_keyframe_delete` | `{"index":1}` 删除指定帧。后续编号会变化。 |
+| `camera_path_save` | `{"path":"orbit.json"}` 保存轨迹和录制参数，文件名须尚未使用。视频文件路径不会写入 JSON。 |
+| `camera_path_load` | `{"path":"orbit.json","replace":true}` 读取已保存轨迹。已有关键帧时须传 `replace:true`，可加 `"root":"assets"` 从导入目录读取。 |
+| `camera_record_settings` | `{"path":"orbit.avi","width":1280,"height":720,"fps":30,"jpegQuality":90}` 宽高各 16–4096，帧率 1–120，质量 1–100。MCP 使用单独的相对视频文件名。 |
+| `camera_record` | `{"action":"start"}` 异步录制整条轨迹，也可在启动时指定 `path`。至少需要两个关键帧。`{"action":"stop"}` 提前结束并封装已写入的帧。 |
+
+录制时保持单视口和界面可见。读取 `editor_state.camera.studio` 的 `frames`、`totalFrames` 和 `recordingState` 跟踪进度，状态有 `idle`、`recording`、`complete`、`stopped`、`failed`。输出为无声 MJPEG AVI。视频和轨迹共用 `SPLATSHOP_MCP_OUTPUT_ROOT`，不会覆盖已有文件。
+
 ## 连接和权限
 
 - 默认端点为 `http://127.0.0.1:45678/mcp`。HTTP 使用 JSON 响应和 Bearer 令牌，拒绝携带浏览器 Origin 的请求，GET 不提供事件流。输入限制为 256 KiB。实现参考 [MCP 传输规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)。
@@ -101,10 +136,10 @@ cmake -S . -B build -DSPLATSHOP_ENABLE_MCP=ON -DSPLATSHOP_BUILD_MCP_TESTS=ON
 cmake --build build --config Release --parallel 5 --target SplatEditor mcp_tests
 ctest --test-dir build -C Release -R mcp --output-on-failure
 .\build\Release\SplatEditor.exe --mcp-catalog
-python -B tests/mcp/editor_smoke.py $ply --editing
+python -B tests/mcp/editor_smoke.py $ply --editing --p1
 ```
 
-最后一行会打开独立测试窗口，使用临时端口和令牌，测试结束后关闭该测试进程。可在 PLY 后、`--editing` 前追加 TSOG、OBJ 和点云样例路径。启用 `--editing` 会在测试实例的临时目录验证上述 15 个工具，需要启用 GaussianSelector。报告和视口图像位于 `build/mcp-results/`。测试需要 GPU 及原版 Truck，未随仓库附带。
+最后一行会打开独立测试窗口，使用临时端口和令牌，测试结束后关闭该测试进程。可在 PLY 后、`--editing` 前追加 TSOG、OBJ 和点云样例路径。`--editing` 验证工程、图层、选区和拾取的 15 个工具，需要启用 GaussianSelector。`--p1` 验证 17 个选择、绘制、配准和相机工具，包括完整录制与提前停止。报告、截图及 `truck-p1.avi` 位于 `build/mcp-results/`。测试需要 GPU 及原版 Truck，未随仓库附带。
 
 默认构建从 [cpp-httplib 0.28.0](https://github.com/yhirose/cpp-httplib/tree/v0.28.0) 下载单头文件并校验 SHA-256。离线环境可设置 `-DSPLATSHOP_HTTPLIB_DIR=包含httplib.h的目录`。同时关闭 `SPLATSHOP_ENABLE_MCP` 和 `SPLATSHOP_BUILD_MCP_TESTS` 即可省略此依赖。
 

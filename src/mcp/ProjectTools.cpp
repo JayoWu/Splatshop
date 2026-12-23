@@ -29,7 +29,9 @@ bool within(const fs::path& file,const fs::path& root) {
     return !rel.empty() && *rel.begin()!="..";
 }
 
-fs::path resolve(const Json& p,bool writing) {
+} // namespace
+
+fs::path resolveFile(const Json& p,bool writing,bool allowDirectory) {
     auto raw=p.at("path").get<std::string>();
     auto rel=fs::u8path(raw);
     if (raw.empty() || raw.find(':')!=std::string::npos || rel.has_root_path() || rel.filename().empty())
@@ -48,12 +50,13 @@ fs::path resolve(const Json& p,bool writing) {
         return dest;
     }
     auto file=fs::canonical(root/rel);
-    if (fs::is_directory(file)) file=fs::canonical(file/"scene.json");
+    if (allowDirectory && fs::is_directory(file)) file=fs::canonical(file/"scene.json");
     if (!within(file,root) || !fs::is_regular_file(file) || !iEndsWith(file.extension().string(),".json"))
-        throw std::invalid_argument("Expected a project inside the configured root.");
+        throw std::invalid_argument("Expected a JSON file inside the configured root.");
     return file;
 }
 
+namespace {
 void stableScene(SplatEditor& e) {
     requireEditableScene(e);
     auto loaded=[](const Layer& node) {
@@ -139,7 +142,7 @@ uint64_t writePly(const fs::path& path,const std::vector<Gaussian>& layers,bool 
 
 Json saveProject(SplatEditor& e,const Json& p) {
     stableScene(e);
-    auto folder=resolve(p,true);
+    auto folder=resolveFile(p,true);
     auto layers=Json::array(),assets=Json::array();
     uint64_t count=0;
     // Only package self-contained formats. Never follow paths supplied by a model
@@ -200,7 +203,7 @@ Json saveProject(SplatEditor& e,const Json& p) {
 
 Json exportPly(SplatEditor& e,const Json& p) {
     stableScene(e);
-    auto file=resolve(p,true);
+    auto file=resolveFile(p,true);
     if (!iEndsWith(file.extension().string(),".ply")) throw std::invalid_argument("Expected a .ply filename.");
     std::vector<Gaussian> layers;
     for (auto& node:e.scene.world->children) {
@@ -230,7 +233,7 @@ void projectTools(Registry& r,SplatEditor* editor) {
             if ((!editor->scene.world->children.empty() || !AssetLibrary::assets.empty() || !editor->history.empty())
                 && !p.value("replace",false))
                 throw std::runtime_error("Save unsaved changes first. Replacing the scene requires replace=true.");
-            openSceneProject(*editor,resolve(p,false),true);
+            openSceneProject(*editor,resolveFile(p,false,true),true);
             return sceneState(*editor);
         },false,true);
 }

@@ -177,6 +177,7 @@ struct SplatEditor{
 	DeviceState deviceState;
 	// Valid only until the next draw. Read on the render thread after synchronization.
 	RenderTarget desktopPickTarget{};
+	std::string mcpVideoPath; // Relative to the output root, independent of the GUI file picker.
 	void* h_state_pinned = nullptr;
 	void* h_tilecounter = nullptr;
 	CUdeviceptr cptr_state;
