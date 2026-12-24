@@ -8,6 +8,14 @@ from urllib.parse import urlsplit
 
 from streaming import MAX_BYTES, ProviderError, chat_stream, responses_stream
 
+MAX_TOOL_CALLS = 24
+
+
+def model_rounds(specs):
+    # Several rounds of polling and preview refinement can exceed 16 requests.
+    # Leave room for a final answer after the last permitted editor action.
+    return MAX_TOOL_CALLS + 1 if any(t["name"] == "selector_preview" for t in specs) else 16
+
 
 def endpoint(base):
     base = base.strip().rstrip("/")
@@ -154,7 +162,7 @@ class ApiProvider:
     def respond(self, instructions, messages, specs, call):
         items = list(messages)
         tools = [dict(t, type="function", strict=False) for t in specs]
-        for _ in range(16):
+        for _ in range(model_rounds(specs)):
             reply = self.request("/responses", {"model": self.model, "instructions": instructions,
                 "input": items, **({"tools": tools} if tools else {}),
                 "store": False, "include": ["reasoning.encrypted_content"]})
@@ -178,7 +186,7 @@ class ApiProvider:
     def completions(self, instructions, messages, specs, call):
         items = [{"role": "system", "content": instructions}, *messages]
         tools = [{"type": "function", "function": spec} for spec in specs]
-        for _ in range(16):
+        for _ in range(model_rounds(specs)):
             reply = self.request("/chat/completions", {"model": self.model, "messages": items,
                                  **({"tools": tools} if tools else {})})
             msg = reply["choices"][0]["message"]

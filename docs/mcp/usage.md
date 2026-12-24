@@ -55,7 +55,7 @@ $ply = 'E:\CloudPointTest\data\models\truck\point_cloud\iteration_30000\point_cl
 
 ### 工程、图层与选区编辑
 
-启用 GaussianSelector 的版本共有 58 个工具和 5 个只读资源。内置 AI Assistant 与外部 MCP 客户端共用这些工具。内置助手会逐次确认写操作。外部 MCP 客户端获得配对令牌后可直接调用写操作，请只连接可信客户端。
+启用 GaussianSelector 的版本共有 59 个工具和 5 个只读资源。内置 AI Assistant 与外部 MCP 客户端共用这些工具。内置助手会逐次确认写操作。外部 MCP 客户端获得配对令牌后可直接调用写操作，请只连接可信客户端。
 
 默认不允许写文件。启动前将 `SPLATSHOP_MCP_OUTPUT_ROOT` 指向一个已存在的独立输出目录。模型导入仍使用 `SPLATSHOP_MCP_ASSET_ROOT`。以下示例在仓库根目录下启动。
 
@@ -78,13 +78,21 @@ $env:SPLATSHOP_MCP_OUTPUT_ROOT = (New-Item -ItemType Directory -Force -Path .\bu
 | `selection_clear` | 清空普通高斯选区。 |
 | `selection_invert` | 在存活的高斯中反选。 |
 | `selection_delete` | 软删除选中的高斯，可撤销。图层 `count` 包含未压实的已删除行，导出只包含存活行。 |
+| `selection_keep` | `{"id":23,"expectedSelected":464854,"expectedLive":2541226}` 保留指定图层的普通选区，软删除同层其余存活高斯，保留前景选中状态。三个参数都必填。可一步撤销。 |
 | `selection_transform` | `{"id":23,"offset":[0.2,0,0],"degrees":[0,0,15],"scale":[1,1,1]}` 依次缩放、XYZ 角度旋转、世界坐标平移。`pivot` 默认为选区包围盒中心。 |
 | `selection_duplicate` | 把普通选区复制到新图层并选中新图层，原选区保留，`name` 可选。 |
 | `depth_pick` | `{"x":0.5,"y":0.5}` 拾取视口中心。原点在左上角，也可传 `"units":"pixels"` 和原生视口整数像素。命中时返回 `world`、相机空间深度 `depth`、像素和来源，无表面时返回 `hit:false`。 |
 
-- 五个 `selection_*` 操作默认影响可见且未锁定的静态高斯层，传 `id` 可限定到一个图层。GaussianSelector 预览须先用 `selector_finish` 应用。Mesh Proxy 高亮与普通选区相互独立，编辑前需结束代理预览并关闭 Camera Studio。
+- 选区编辑默认影响可见且未锁定的静态高斯层，传 `id` 可限定到一个图层。`selection_keep` 始终要求指定一个图层。GaussianSelector 预览须先用 `selector_finish` 应用。Mesh Proxy 高亮与普通选区相互独立，编辑前需结束代理预览并关闭 Camera Studio。
 - 新增图层和选区编辑支持 `history_step` 撤销或重做。文件操作不进入历史。工程保存不包含撤销栈、普通选区、临时预览或 Camera Studio 轨迹。保存和导出只接受相对路径，父目录须已存在，不会覆盖文件。
 - 拾取使用最近一帧桌面单视图的测量深度，必要时使用帧缓冲深度。先关闭 Camera Studio、VR 和多视口。截图缩放后应使用归一化坐标。模型更新后先等待渲染下一帧。
+
+### 保留前景，移除同层背景
+
+1. 用 `editor_state` 确认目标图层，调用 `viewport_capture` 查看场景。按视口图像给 `selector_preview` 提供目标矩形和前景、背景种子，每类最多 64 个点。等待 `selector_state` 返回 `ready=true`，截图检查绿色预览。`id` 是目标图层，`scoped` 是候选数量，`previewSelected` 是绿色预览的高斯数量。`degradedAppearance=true` 表示外观证据有限，可以补充有代表性的种子。每次提交预览都要提供完整种子。
+2. 用 `selector_finish` 的 `replace` 应用预览。建议把刚核对的 `request` 作为 `expectedRequest` 传入，预览编号变化时会拒绝应用。矩形范围外的旧选区可能保留。也可以用 `select_box` 等几何工具建立普通选区。检查选中范围，按需从其他角度复核。确认车轮等细节都在选区内，再调用 `selection_state` 查询目标图层。
+3. 将同一图层的 `selected` 和 `live` 分别传给 `selection_keep` 的 `expectedSelected` 和 `expectedLive`。空选、全选、计数不符、隐藏或锁定都会拒绝执行。计数无法区分数量相同的不同选区。如有其他编辑，先重新查看选区和计数。
+4. 结果中的 `affected` 是本次软删除数量，`deleted` 包含此前软删除的高斯。再次截图检查，必要时调用 `history_step` 并传 `{"action":"undo"}`。操作不会覆盖源 PLY。
 
 ### P1 选择、绘制与三点配准
 
@@ -159,7 +167,7 @@ ctest --test-dir build -C Release -R mcp --output-on-failure
 python -B tests/mcp/editor_smoke.py $ply --editing --p1 --p2
 ```
 
-最后一行会打开独立测试窗口，使用临时端口和令牌，测试结束后关闭该测试进程。可在 PLY 后、`--editing` 前追加 TSOG、OBJ 和点云样例路径。`--editing` 验证工程、图层、选区和拾取的 15 个工具，需要启用 GaussianSelector。`--p1` 验证 17 个选择、绘制、配准和相机工具，包括完整录制与提前停止。`--p2` 将 Truck 复制到临时素材目录，另生成带纹理的 glTF、双图层 GLB 和单点 PLY，验证 9 个混合场景、测量和渲染工具。报告 `validation.json`、深度图 `truck-depth.png`、截图及 `truck-p1.avi` 位于 `build/mcp-results/`。测试需要 GPU 及原版 Truck，未随仓库附带。
+最后一行会打开独立测试窗口，使用临时端口和令牌，测试结束后关闭该测试进程。可在 PLY 后、`--editing` 前追加 TSOG、OBJ 和点云样例路径。`--editing` 验证工程、图层、选区和拾取的 16 个工具，包括保留选区的计数校验、跨层隔离和单步撤销，需要启用 GaussianSelector。`--p1` 验证 17 个选择、绘制、配准和相机工具，包括完整录制与提前停止。另用 Truck 的五个预设盒验证保留选区并生成 `truck-kept.jpg`，该测试使用人工标定的几何范围。`--p2` 将 Truck 复制到临时素材目录，另生成带纹理的 glTF、双图层 GLB 和单点 PLY，验证 9 个混合场景、测量和渲染工具。报告 `validation.json`、深度图 `truck-depth.png`、截图及 `truck-p1.avi` 位于 `build/mcp-results/`。测试需要 GPU 及原版 Truck，未随仓库附带。
 
 默认构建从 [cpp-httplib 0.28.0](https://github.com/yhirose/cpp-httplib/tree/v0.28.0) 下载单头文件并校验 SHA-256。离线环境可设置 `-DSPLATSHOP_HTTPLIB_DIR=包含httplib.h的目录`。同时关闭 `SPLATSHOP_ENABLE_MCP` 和 `SPLATSHOP_BUILD_MCP_TESTS` 即可省略此依赖。
 

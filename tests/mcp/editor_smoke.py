@@ -151,9 +151,11 @@ def exercise(c, truck, output=None, editing=False, p1=False, p2=False):
         selection = wait_for(lambda: c.call("selector_state"),
                              lambda s: s["ready"] or s["phase"] in ("Stale", "Failed", "Cancelled"))
         assert selection["ready"], selection
-        applied = c.call("selector_finish", action="replace")
+        assert selection["id"] == layer["id"] and 0 < selection["previewSelected"] <= selection["scoped"]
+        c.call("selector_finish", action="replace", expectedRequest=selection["request"]+1, expect_error=True)
+        applied = c.call("selector_finish", action="replace", expectedRequest=selection["request"])
         print("Selector preview and apply", applied, flush=True)
-        assert applied["applied"] and applied["sceneSelected"] > 0
+        assert applied["applied"] and applied["sceneSelected"] == selection["previewSelected"]
         selection["applied"] = applied["sceneSelected"]
         c.call("history_step", action="undo")
     report = {"selector": selection, "tools": names, "resources": [r["uri"] for r in resources],
@@ -174,7 +176,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("truck", type=Path, help="Original iteration_30000 Truck PLY")
     parser.add_argument("extra", nargs="*", type=Path, help="Optional TSOG, point cloud or mesh fixtures")
-    parser.add_argument("--editing", action="store_true", help="Also test the 15 editing and depth tools")
+    parser.add_argument("--editing", action="store_true", help="Also test editing, selection guards and depth picking")
     parser.add_argument("--p1", action="store_true", help="Test the 17 selection, paint, alignment and camera tools")
     parser.add_argument("--p2", action="store_true", help="Test 9 hybrid, measurement, depth and render tools")
     args = parser.parse_args()

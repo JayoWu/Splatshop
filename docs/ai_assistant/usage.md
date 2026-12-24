@@ -30,6 +30,14 @@ Replies appear as text arrives. Scroll up to read earlier messages and return to
 
 The model receives the current prompt, up to five completed exchanges, tool definitions and results. Read-only state may include layer names, bounds, transforms, camera and selection data. **Allow once** authorizes exactly the displayed change or viewport image. Image requests require a vision-capable model. The panel hides for capture. Other viewport overlays may remain visible. **Reject** ends that request. **Stop** interrupts the worker and leaves completed actions in place. **Clear** removes the local conversation and closes the connection. **Forget** clears the typed key for that provider. An environment key remains available to the official provider. Changing a custom URL clears its typed key. No API keys are saved by the panel.
 
+### Select an object by appearance
+
+Select one loaded, unlocked static Gaussian layer in standard single-view 3DGS. Close Camera Studio and Mesh Proxy, then frame the object clearly. Use **Auto tools** with an image-capable model that supports tool calls. **Look at view** and **Preview object** fill in sample prompts. Review the text and press **Enter**.
+
+Try “Select the truck and remove the background.” The assistant requests a viewport image, places foreground and background seeds, and requests another image to inspect the green GaussianSelector preview. Review each **Allow once** prompt. Check the wheels, ground and occluders before applying. A new preview replaces the seeds. A single view can miss hidden surfaces or include nearby scenery.
+
+For recognized isolation requests, the worker checks that the preview was shared and that the applied count matches the target layer before requesting **selection_keep**. This soft-deletes the other live Gaussians on that layer in one undo step. The original file is unchanged. A count check cannot detect every change to the selected rows. Avoid editing the layer during confirmation. If the result is uncertain, reject the change and inspect another angle.
+
 ## 中文指南
 
 从仓库根目录启动 Windows 版编辑器，点击顶部 **AI Assistant**。也可以使用上方启动命令，替换为自己的模型路径。需要 Python 3.10 或更高版本，无需额外安装 Python 包。找不到 Python 时，用环境变量 `SPLATSHOP_PYTHON` 指向 `python.exe`。中文字体默认使用微软雅黑，可通过 `SPLATSHOP_FONT` 指定包含中文字形的字体文件。
@@ -57,6 +65,14 @@ The model receives the current prompt, up to five completed exchanges, tool defi
 
 发送指令会把问题、最近五轮已完成的对话、工具描述和调用结果交给所选服务。只读工具可以自动读取图层名、包围盒、相机、选择状态等。每次写操作、视口截图和深度图请求都需要点 **Allow once**。视口截图会隐藏助手面板，可能包含其他编辑器叠加界面。`depth_capture` 返回场景深度图，可选数值深度。接收图像的模型需要支持视觉输入。**Reject** 拒绝当前请求，**Stop** 停止本轮后续调用，已执行的操作会保留。**Clear** 清空本地对话，**Forget** 清除对应输入框的密钥，环境变量仍由系统管理。更换自定义地址会清除原地址的密钥。助手不会把输入的密钥保存到项目或配置文件。
 
+### 看图选物与去背景
+
+选中已加载、可见且未锁定的静态 3DGS 图层，切到标准 3DGS 单视图，关闭 Camera Studio 和 Mesh Proxy。把目标放到画面中央，选择支持图片和工具调用的模型，使用 **Auto tools**。**Look at view** 和 **Preview object** 会填入示例，按回车才发送。
+
+- 想先检查识别效果，可以输入“选中这辆卡车，只预览，先不要应用”。助手请求共享视口，按画面在目标和周围环境上布点，再请求查看绿色预览。每轮重新预览都替换之前的种子。
+- 要去掉环境，可以输入“选中这个车，把周围环境删掉”。核对绿色区域是否覆盖车身和轮胎，留意路牌、围栏和地面。预览不准确时点 **Reject**，换角度或调整种子再试。单视图无法保证遮挡部分选得完整。
+- 对识别为去背景的请求，助手会检查本轮是否取得预览图，应用时核对预览编号，再核对该图层的选中数量。最后的 **selection_keep** 确认框会列出保留和软删除数量。它只处理指定图层，按一次 **Ctrl+Z** 可撤销这次软删除。数量相同的选区仍可能包含不同的高斯，确认期间请避免手动改动。
+
 ### 流式输出和连续对话
 
 - 回答随文字到达逐步显示。向上滚动可以阅读历史消息，回到底部后继续自动跟随。点 **Stop** 或遇到断流时，已显示的文字会标为 **Assistant (incomplete)**，后续提问不会带入这条未完成的对话。已经执行的编辑操作会保留。
@@ -82,4 +98,4 @@ cmake --build build --config Release --target SplatEditor assistant_tests assist
 ctest --test-dir build -C Release -R "assistant_|mcp_protocol" --output-on-failure
 ```
 
-With Codex CLI installed, run `python -B tests/ai_assistant/codex_loopback.py` from the repository root. This optional test uses a temporary Codex home, mocked sign-in and a local Responses endpoint to verify real app-server streaming, thread reuse and tool changes without submitting a live model request.
+With Codex CLI installed, run `python -B tests/ai_assistant/codex_loopback.py` from the repository root. This optional test uses a temporary Codex home, mocked sign-in and a local Responses endpoint to verify real app-server streaming, thread reuse, tool changes and JPEG delivery without submitting a live model request.

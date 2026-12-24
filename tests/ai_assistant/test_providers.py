@@ -8,9 +8,10 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/ai_assistant"))
 from codex_client import Codex
-from providers import ApiProvider, ProviderError, endpoint
+from providers import ApiProvider, ProviderError, endpoint, MAX_TOOL_CALLS
 from worker import Session, chat
 from tool_router import ToolRouter, FIND, CALL, GROUPS, MAX_DIRECT
+from visual_selection import VisualSelection, object_task
 
 TOOLS = [{"name": "editor_state", "description": "Read scene", "inputSchema": {"type": "object"}}]
 
@@ -73,6 +74,26 @@ class ProviderTests(unittest.TestCase):
                 client.connect(False)
             self.assertNotIn("do-not-print", str(error.exception))
             conn.request.assert_called_once()
+
+    def test_visual_rounds_allow_a_final_answer_after_refinement(self):
+        specs = [dict(TOOLS[0], name=n) for n in ("selector_preview", "selector_state")]
+        for protocol in ("chat", "responses"):
+            with self.subTest(protocol=protocol), ApiProvider({
+                    "provider": "custom", "model": "test", "base": "http://localhost/v1",
+                    "protocol": protocol}, None) as client:
+                fn = {"name": "selector_state", "arguments": "{}"}
+                step = {"output": [dict(fn, type="function_call", call_id="poll")],
+                        "choices": [{"message": {"tool_calls": [{"function": fn, "id": "poll"}]}}]}
+                done = {"output": [{"type": "message", "content": [{"type": "output_text", "text": "ok"}]}],
+                        "choices": [{"message": {"content": "ok"}}]}
+                client.request = MagicMock(side_effect=[step] * MAX_TOOL_CALLS + [done])
+                call = MagicMock(return_value={"content": [{"type": "text", "text": "ready"}]})
+                self.assertEqual(client.chat("test", [], specs, call), "ok")
+                self.assertEqual(call.call_count, MAX_TOOL_CALLS)
+        session = Session(["selector_state"])
+        session.count = MAX_TOOL_CALLS
+        with self.assertRaisesRegex(ProviderError, "Tool limit"):
+            session.call("selector_state", {})
 
     def test_unknown_or_invalid_calls(self):
         session = Session(["editor_state"])
@@ -138,6 +159,30 @@ class RouterTests(unittest.TestCase):
         self.assertEqual(self.route("你好")[1], {"editor_state", FIND, CALL})
         self.assertLessEqual(len(self.route(" ".join(self.catalog))[1]), MAX_DIRECT + 2)
 
+    def test_grounded_object_routes(self):
+        vision = {"editor_state", "viewport_capture", "selector_state", "selector_preview",
+                  "selector_finish", "selection_state"}
+        for text in ("选中这个车，把周围环境删掉", "只保留画面里的卡车", "移除背景", "把背景去掉",
+                     "Select the truck and remove everything else.", "Isolate this chair"):
+            with self.subTest(text=text):
+                self.assertEqual(self.route(text)[0].direct, vision | {"selection_keep", "depth_pick"})
+                self.assertEqual(self.route(text, "chat")[1], set())
+        for text in ("选中这辆车", "Select the blue truck", "Preview a selection of the main visible object"):
+            self.assertTrue(vision <= self.route(text)[0].direct)
+            self.assertNotIn("selection_keep", self.route(text)[1])
+        for text in ("选中卡车，只预览，先不要删除背景", "Select the car. Preview only."):
+            self.assertEqual(self.route(text)[0].direct, vision - {"selector_finish"})
+        for text in ("把相机对准选中的图层", "删除背景图层", "清空选区", "remove the background layer"):
+            self.assertIsNone(object_task(text))
+            self.assertNotIn("viewport_capture", self.route(text)[1])
+        self.assertIn("viewport_capture", self.route("场景里有什么？")[1])
+        self.assertNotIn("selection_transform", self.route("remove layer 3")[1])
+        for name in GROUPS["gaussian_selector"].split():
+            del self.catalog[name]
+        names = self.route("选中这个车，把周围环境删掉")[1]
+        self.assertIn("viewport_capture", names)
+        self.assertFalse(names & {"selector_preview", "selection_delete", "layer_delete"})
+
     def test_group_lookup_is_lazy_cached_and_cannot_execute(self):
         router, names = self.route("inspect the scene")
         self.describe.assert_called_once_with(["editor_state"])
@@ -196,6 +241,81 @@ class RouterTests(unittest.TestCase):
         tools = client.rpc.call_args_list[0].args[1]["dynamicTools"]
         self.assertEqual({t["name"] for t in tools}, {"editor_state", "tsog_playback", FIND, CALL})
 
+
+
+class VisualSelectionTests(unittest.TestCase):
+    def setUp(self):
+        self.execute = MagicMock()
+        self.call = VisualSelection(self.execute, "isolate")
+        self.ready = dict(ready=True, request=17, id=5, previewSelected=20)
+        self.keep = dict(id=5, expectedSelected=20, expectedLive=150)
+
+    def send(self, name, args=None, data=None, image=False):
+        content = [{"type": "text", "text": json.dumps(data or {})}]
+        if image:
+            content.append({"type": "image", "mimeType": "image/jpeg", "data": "YWJj"})
+        self.execute.return_value = {"content": content}
+        self.assertEqual(self.call(name, args or {}), self.execute.return_value)
+
+    def blocked(self, name, **args):
+        count = self.execute.call_count
+        self.assertTrue(self.call(name, args)["isError"])
+        self.assertEqual(count, self.execute.call_count)
+
+    def test_require_approved_image_and_fresh_preview(self):
+        self.send("viewport_capture")  # A text-only result cannot ground seeds.
+        self.blocked("selector_preview")
+        self.send("viewport_capture", image=True)
+        self.send("selector_preview")
+        self.send("selector_state", data=self.ready)
+        self.blocked("selector_finish", action="replace")
+        self.send("viewport_capture", image=True)
+        self.blocked("selector_finish", action="replace", expectedRequest=3)
+        self.send("selector_preview")
+        self.blocked("selector_finish", action="replace")
+        self.send("selector_state", data=dict(self.ready, previewSelected=0))
+        self.send("viewport_capture", image=True)
+        self.blocked("selector_finish", action="replace")
+        self.send("selector_finish", {"action": "cancel"})
+
+    def test_only_keep_reviewed_foreground_on_matching_layer(self):
+        self.send("viewport_capture", image=True)
+        self.send("selector_preview")
+        self.send("selector_state", data=self.ready)
+        self.send("viewport_capture", image=True)
+        self.send("selector_finish", {"action": "replace"}, {"applied": True})
+        self.execute.assert_called_with("selector_finish", {"action": "replace", "expectedRequest": 17})
+        self.blocked("selection_keep", **self.keep)
+        self.send("selection_state", {"id": 5}, {"selected": 23, "live": 150})
+        self.blocked("selection_keep", **self.keep)
+        self.send("selection_state", {"id": 5}, {"selected": 20, "live": 150})
+        self.blocked("selection_keep", **dict(self.keep, id=6))
+        self.blocked("selection_keep", **dict(self.keep, expectedLive=145))
+        self.send("selection_keep", self.keep)
+        self.blocked("selection_keep", **self.keep)
+
+    def test_discovery_cannot_bypass_background_guard(self):
+        for name in ("selection_delete", "selection_invert", "layer_delete"):
+            router = ToolRouter([name], None)
+            router.groups = {"other": [name]}
+            router.discovered.add(name)
+            result = router.call(CALL, {"name": name, "arguments": {"id": 5}}, self.call)
+            self.assertTrue(result["isError"])
+        self.execute.assert_not_called()
+
+    @patch("worker.emit")
+    def test_worker_enforces_preview_even_with_all_tools(self, emit):
+        client = MagicMock()
+        def simulate(instructions, messages, tools, call):
+            self.assertIn("GREEN mask", instructions)
+            self.assertTrue(call("selector_finish", {"action": "replace"})["isError"])
+            self.assertTrue(call("selection_keep", self.keep)["isError"])
+            return "preview only"
+        client.chat.side_effect = simulate
+        request = {"toolMode": "all", "messages": [{"role": "user", "content": "选中车，只预览"}],
+                   "tools": [dict(TOOLS[0], name=n) for n in ("selector_finish", "selection_keep")]}
+        self.assertEqual(chat(client, request), "preview only")
+        self.assertEqual([c.args[0] for c in emit.call_args_list], ["progress"])
 
 
 class StreamingTests(unittest.TestCase):

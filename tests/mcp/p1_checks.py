@@ -72,9 +72,19 @@ def exercise_p1(c, root, out, layer, boxes, names, wait_for):
     for i, box in enumerate(boxes):
         union = call("select_box", **box, mode="add" if i else "replace")["selected"]
     assert union == 464854, union
+    before = state()
+    kept = call("selection_keep", expectedSelected=before["selected"], expectedLive=before["live"])
+    assert kept["selected"] == kept["live"] == union and kept["affected"] == kept["deleted"] == 2076372
+    assert state()["live"] == union
+    call("selection_clear")
+    c.capture("truck-kept")
+    undo()
+    undo()
+    assert state() == before
     rotated = call("select_box", **boxes[0], degrees=[0, 0, 35])["selected"]
     assert 0 < rotated < union
     call("layer_lock", locked=True)
+    call("selection_keep", expectedSelected=rotated, expectedLive=before["live"], expect_error=True)
     call("select_sphere", center=picked, radius=.25, expect_error=True)
     call("paint_color", color=[1, 0, 0], expect_error=True)
     assert state()["selected"] == rotated
@@ -128,7 +138,7 @@ def exercise_p1(c, root, out, layer, boxes, names, wait_for):
     print("Soft restore, paint, color correction, alignment and exact undo passed", flush=True)
     video = exercise_camera(c, root, out, key, wait_for)
     return {"tools": sorted(TOOLS), "rectangle": rectangle, "brush": brush, "sphere": sphere,
-            "boxUnion": union, "rotatedBox": rotated, "video": video}
+            "boxUnion": union, "kept": kept, "rotatedBox": rotated, "video": video}
 
 
 def exercise_camera(c, root, out, key, wait_for):

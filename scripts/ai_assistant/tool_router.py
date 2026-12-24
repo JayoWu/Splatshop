@@ -3,6 +3,7 @@ import json
 import re
 
 from providers import ProviderError
+from visual_selection import object_task
 
 
 # Groups describe capabilities, never grant permissions. Intersect them with
@@ -11,7 +12,7 @@ GROUPS = {
     "projects": "scene_import scene_import_gltf scene_open scene_save scene_export",
     "layers": "layer_set layer_create layer_delete layer_rename layer_duplicate layer_merge layer_lock history_step",
     "selection": "selection_state select_rectangle select_brush select_sphere select_box depth_pick",
-    "edit_selection": "selection_clear selection_invert selection_restore selection_transform selection_duplicate selection_delete",
+    "edit_selection": "selection_clear selection_invert selection_restore selection_transform selection_duplicate selection_delete selection_keep",
     "color_alignment": "paint_color color_correction align_three_points",
     "gaussian_selector": "selector_preview selector_state selector_finish",
     "mesh_proxy": "mesh_proxy_state mesh_proxy_boxes mesh_proxy_build mesh_proxy_preview mesh_proxy_finish",
@@ -25,7 +26,9 @@ GROUPS = {
 # Shortcuts keep common requests at zero discovery round trips. The model can
 # still discover any other registered action, including future additions.
 HINTS = (
-    (r"截图|截屏|视口图|screenshot|viewport image", "viewport_capture"),
+    (r"截图|截屏|视口图|看图|(?:看|观察|描述|识别).{0,8}(?:画面|视口|场景里|这辆|这张图)"
+     r"|(?:画面|场景|视口).{0,5}(?:有什么|是什么)|是什么颜色|screenshot|viewport image"
+     r"|what (?:can you see|is visible)|describe (?:the |this )?(?:view|scene)", "viewport_capture"),
     (r"深度图|depth map|depth image", "depth_capture"),
     (r"测距|测量|距离|distance|measure", "measure_distance depth_pick"),
     (r"拾取|深度值|三维坐标|pick depth|depth pick", "depth_pick"),
@@ -56,8 +59,9 @@ HINTS = (
     (r"选区|选中.*高斯|selection", "selection_state"),
     (r"反选|invert", "selection_invert"),
     (r"清空选|取消选择|clear selection", "selection_clear"),
-    (r"移动|平移|旋转|缩放|transform|rotate|move", "selection_transform layer_set"),
-    (r"删除|移除|delete|remove", "layer_delete selection_delete"),
+    (r"移动|平移|旋转|缩放|transform|rotate|\bmove\b", "selection_transform layer_set"),
+    (r"删除|删掉|移除|delete|remove", "layer_delete selection_delete"),
+    (r"仅保留选区|只保留选区|keep selection", "selection_state selection_keep"),
     (r"恢复|还原|restore", "selection_restore history_step"),
     (r"复制|duplicate|copy", "layer_duplicate selection_duplicate"),
     (r"新建.*层|创建.*层|new layer|create layer", "layer_create"),
@@ -84,6 +88,16 @@ def helper(name, description, properties):
 def hints(text):
     text = text.casefold()
     yield from re.findall(r"[a-z]+(?:_[a-z]+)+", text)
+    task = object_task(text)
+    if task:
+        yield from ("viewport_capture", "selector_preview", "selector_state", "selection_state")
+        if task == "preview":
+            return
+        yield "selector_finish"
+        if task == "isolate":
+            yield "selection_keep"
+            yield "depth_pick"
+            return
     for pattern, names in HINTS:
         if re.search(pattern, text):
             yield from names.split()

@@ -76,6 +76,7 @@ public:
 	std::size_t encodingNodeCount() const { return encoding_ ? encoding_->encodingNodeCount : 0; }
 	bool voxelPooled() const { return encoding_ && encoding_->voxelPooled; }
 	bool hasPreview() const { return state_ == GaussianSelectorState::PreviewReady && !previewWords_.empty(); }
+	std::size_t previewCount() const;
 	bool roiActive() const { return roiActive_; }
 	uint64_t requestId() const { return requestId_; }
 	gaussian_selector::SelectorConfig& config() { return config_; }

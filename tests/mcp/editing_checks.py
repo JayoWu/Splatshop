@@ -6,7 +6,7 @@ import shutil
 import struct
 
 TOOLS = set("""scene_save scene_export scene_open layer_create layer_delete layer_rename layer_duplicate
-layer_merge layer_lock selection_delete selection_clear selection_invert selection_transform
+layer_merge layer_lock selection_delete selection_keep selection_clear selection_invert selection_transform
 selection_duplicate depth_pick""".split())
 
 
@@ -73,7 +73,9 @@ def exercise_edits(c, root, layer, names, wait_for):
     c.call("layer_set", id=key, visible=True, select=True)
     print("Depth hit, pixel agreement and miss passed", pick, flush=True)
     assert c.call("selection_clear", id=key)["selected"] == 0
+    c.call("selection_keep", id=key, expectedSelected=1, expectedLive=layer["count"], expect_error=True)
     assert c.call("selection_invert", id=key)["selected"] == layer["count"]
+    c.call("selection_keep", id=key, expectedSelected=layer["count"], expectedLive=layer["count"], expect_error=True)
     assert c.call("selection_clear", id=key)["affected"] == layer["count"]
     c.call("selection_delete", id=key, expect_error=True)
     c.call("selection_duplicate", id=key, expect_error=True)
@@ -107,6 +109,28 @@ def exercise_edits(c, root, layer, names, wait_for):
     assert copied["count"] == applied and copied["shDegree"] == 3
     export("copied.ply", id=copied["id"])
     check_copied_rows(root/"initial.ply", root/"copied.ply", 3)
+
+    # A second visible layer is active. Only the explicitly reviewed layer may change.
+    original = c.call("selection_state", id=key)
+    other = c.call("selection_state", id=copied["id"])
+    keep = dict(id=key, expectedSelected=original["selected"], expectedLive=original["live"])
+    for missing in keep:
+        c.call("selection_keep", expect_error=True, **{k: v for k, v in keep.items() if k != missing})
+    for field in ("expectedSelected", "expectedLive"):
+        c.call("selection_keep", expect_error=True, **{**keep, field: keep[field]+1})
+    assert c.call("selection_state", id=key) == original
+    result = c.call("selection_keep", **keep)
+    assert result["affected"] == layer["count"]-applied and result["id"] == key
+    kept = c.call("selection_state", id=key)
+    assert kept["selected"] == kept["live"] == applied and kept["bounds"] == original["bounds"]
+    assert c.call("selection_state", id=copied["id"]) == other
+    undo()
+    assert c.call("selection_state", id=key) == original
+    redo()
+    assert c.call("selection_state", id=key) == kept
+    undo()
+    print("Selection keep count guards, layer scope and one-step undo/redo passed", result, flush=True)
+
     deleted = c.call("selection_delete", id=key)
     assert deleted["affected"] == applied
     c.call("scene_export", path="empty.ply", id=key, selectedOnly=True, expect_error=True)

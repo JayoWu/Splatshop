@@ -167,6 +167,26 @@ Json changeFlags(SplatEditor& e,const Json& p,Edit op) {
     return {{"affected",affected},{"selected",selected}};
 }
 
+Json keepSelection(SplatEditor& e,const Json& p) {
+    const auto layers=scope(e,p);
+    const auto& s=layers.front();
+    if (!s.selected || s.selected==s.live)
+        throw std::runtime_error("Select part of the layer before keeping the selection.");
+    if (s.selected!=p.at("expectedSelected").get<size_t>() || s.live!=p.at("expectedLive").get<size_t>())
+        throw std::runtime_error("Selection or live count changed. Check selection_state and preview again.");
+
+    // Delete the complement directly so the foreground stays selected, including after undo.
+    auto changes=std::make_shared<FlagChanges>();
+    FlagChange change{s.layer};
+    change.rows.reserve(s.live-s.selected);
+    for (size_t i=0;i<s.flags.size();++i)
+        if (!(s.flags[i] & (FLAGS_SELECTED|FLAGS_DELETED))) change.rows.push_back(uint32_t(i));
+    changes->push_back(std::move(change));
+    applyFlags(e,changes,FLAGS_DELETED);
+    return {{"id",s.layer->ID},{"affected",s.live-s.selected},{"selected",s.selected},
+            {"live",s.selected},{"deleted",s.flags.size()-s.selected}};
+}
+
 // Exact undo even for nonuniform scale. Store only selected rows, never a full GPU clone.
 struct TransformBackup {
     SplatsLayer layer;
@@ -310,6 +330,11 @@ void editTools(Registry& r,SplatEditor* e) {
         byLayer,[e](const Json& p){return changeFlags(*e,p,Edit::Invert);});
     r.tool("selection_delete","Soft-delete selected Gaussians on visible unlocked layers, optionally scoped to id. Undoable.",
         byLayer,[e](const Json& p){return changeFlags(*e,p,Edit::Delete);},false,true);
+    r.tool("selection_keep","Keep the selected Gaussians and soft-delete unselected ones on one visible, unlocked layer. "
+        "Verify the foreground visually first. Pass selected and live from selection_state for this id. "
+        "Rejects empty or full selections and changed counts. One undo step.",
+        object({{"id",id},{"expectedSelected",integer(1,INT_MAX)},{"expectedLive",integer(2,INT_MAX)}},
+               {"id","expectedSelected","expectedLive"}),[e](const Json& p){return keepSelection(*e,p);},false,true);
     r.tool("selection_transform","Transform selected Gaussians on visible unlocked layers, optionally scoped to id. "
         "XYZ scale factors, XYZ rotation degrees and translation offset in world space. Pivot defaults to selection bounds center.",
         object({{"id",id},{"offset",xyz()},{"degrees",xyz(-36000,36000)},{"scale",xyz(0.0001,10000)},{"pivot",xyz()}}),

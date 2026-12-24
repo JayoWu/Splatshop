@@ -10,9 +10,16 @@ Json inspect(SplatEditor& e) {
     auto action=std::dynamic_pointer_cast<GaussianSelectorAction>(e.state.currentAction);
     auto runtime=e.gaussianSelector;
     if (!action || !runtime) return {{"phase","Inactive"},{"ready",false}};
-    return {{"phase",gaussianSelectorStateName(runtime->state())},{"ready",runtime->hasPreview()},
+    auto target=action->requestTarget.lock();
+    Json state={{"phase",gaussianSelectorStateName(runtime->state())},{"ready",runtime->hasPreview()},
             {"message",runtime->message()},{"scoped",runtime->scopedGaussianCount()},
             {"superpoints",runtime->superpointCount()},{"request",runtime->requestId()}};
+    if (target) state["id"]=target->ID;
+    if (runtime->hasPreview()) {
+        state["previewSelected"]=runtime->previewCount();
+        state["degradedAppearance"]=runtime->diagnostics().degradedAppearance;
+    }
+    return state;
 }
 
 Json preview(SplatEditor& e,const Json& params) {
@@ -76,18 +83,20 @@ Json preview(SplatEditor& e,const Json& params) {
 void selectorTools(Registry& r,SplatEditor* e) {
     auto state=[e](const Json&){return inspect(*e);};
     r.resource("splatshop://selector/state","GaussianSelector progress and diagnostics.",state);
-    r.tool("selector_state","Poll GaussianSelector until ready or Failed.",object(),state,true);
+    r.tool("selector_state","Poll until ready or Failed, Stale, Cancelled or Inactive. previewSelected counts the green preview. scoped is the candidate count. Check viewport_capture before applying.",object(),state,true);
     auto point=arrayOf(num(0,1),2,2);
     r.tool("selector_preview","Replace current view strokes and preview GaussianSelector on a selected static layer. Use normalized viewport coordinates from top left. ROI is [left,top,right,bottom]. Foreground and background are arrays of [x,y] seed points. Radius in full viewport pixels.",
         object({{"roi",arrayOf(num(0,1),4,4)},{"foreground",arrayOf(point,1,64)},
                 {"background",arrayOf(point,0,64)},{"radius",num(2,60)}},{"roi","foreground"}),
         [e](const Json& p){return preview(*e,p);},false,true);
-    r.tool("selector_finish","Cancel or commit a ready GaussianSelector preview to the ordinary selection. Applying is undoable. Then use mesh_proxy_build with source selection.",
-        object({{"action",oneOf({"cancel","replace","add","subtract","intersect"})}},{"action"}),
+    r.tool("selector_finish","Cancel or commit a ready GaussianSelector preview to the ordinary selection. Replace only affects the ROI domain. Applying is undoable. Pass expectedRequest from selector_state to reject a changed preview.",
+        object({{"action",oneOf({"cancel","replace","add","subtract","intersect"})},{"expectedRequest",integer(0,INT_MAX)}},{"action"}),
         [e](const Json& p)->Json{
             auto action=std::dynamic_pointer_cast<GaussianSelectorAction>(e->state.currentAction);
             if (!action) throw std::runtime_error("GaussianSelector is not active.");
             auto& op=p.at("action");
+            if (p.contains("expectedRequest") && p.at("expectedRequest")!=e->gaussianSelector->requestId())
+                throw std::runtime_error("Preview changed. Check selector_state and inspect the new preview.");
             if (op!="cancel") {
                 if (!e->gaussianSelector->hasPreview() || action->requestTarget.lock()!=action->selectedTarget())
                     throw std::runtime_error("A ready preview for the current layer is required.");

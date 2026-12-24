@@ -558,6 +558,12 @@ void GaussianSelectorRuntime::tryStartSolve() {
 	}).detach();
 }
 
+std::size_t GaussianSelectorRuntime::previewCount() const {
+	std::size_t count = 0;
+	if(hasPreview()) for(auto word : previewLocalWords_) count += std::popcount(word);
+	return count;
+}
+
 void GaussianSelectorRuntime::publishPreview(const SelectionResult& result) {
 	if(!snapshotStillValid() || result.key.snapshot != snapshotKey_ || visibilityRevision()!=evidenceVisibilityRevision_) {
 		state_ = GaussianSelectorState::Stale;

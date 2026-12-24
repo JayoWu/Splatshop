@@ -115,7 +115,7 @@ void chat() {
         const bool chatOnly = toolMode == 1;
         ImGui::TextColored(blue,"%s",chatOnly ? "Chat only" : "Ask about your scene");
         ImGui::TextWrapped("%s",chatOnly ? "Editor tools are off. Previous messages are still included." :
-            "Scene details can be shared with your provider. Edits, screenshots and depth images need approval.");
+            "For visual tasks, choose a vision model. Each view, depth image and edit needs your approval.");
         ImGui::Spacing();
         ImGui::TextDisabled("Try a prompt");
         if (!session->busy()) {
@@ -130,6 +130,9 @@ void chat() {
                 example("Inspect scene","List the loaded layers and their counts.");
                 ImGui::SameLine();
                 example("Frame selection","Frame the selected layer with the camera.");
+                example("Look at view","Inspect the current viewport image and describe the visible objects. Do not edit.");
+                ImGui::SameLine();
+                example("Preview object","Preview a selection of the main visible object using the viewport image. Stop before applying.");
             }
         }
     }
@@ -165,10 +168,19 @@ void actions() {
         const auto& proposal = session->proposal();
         auto name = proposal.at("name").get<std::string>();
         bool capture = isImageCapture(proposal.at("name"));
-        ImGui::TextColored(amber,"%s",capture ? (name=="depth_capture" ? "Share depth image?" : "Share viewport image?") : "Apply editor operation?");
+        bool keep = name == "selection_keep";
+        ImGui::TextColored(amber,"%s",capture ? (name=="depth_capture" ? "Share depth image?" : "Share viewport image?") :
+                           keep ? "Keep selection and remove the rest?" : "Apply editor operation?");
         ImGui::BeginChild("##details",{0,100},true);
         ImGui::TextWrapped("%s   /   %s",name.c_str(),provider == Custom ? base : names[provider]);
-        ImGui::TextWrapped("%s",proposal.at("arguments").dump().c_str());
+        const auto& args=proposal.at("arguments");
+        if (keep && args.is_object() && args.contains("expectedLive") && args.at("expectedLive").is_number_unsigned()
+                && args.contains("expectedSelected") && args.at("expectedSelected").is_number_unsigned()) {
+            auto live=args.at("expectedLive").get<unsigned long long>();
+            auto selected=args.at("expectedSelected").get<unsigned long long>();
+            if (live > selected) ImGui::TextWrapped("Keep %llu, soft-delete %llu. Undo with Ctrl+Z.",selected,live-selected);
+        }
+        ImGui::TextWrapped("%s",args.dump().c_str());
         ImGui::EndChild();
         if (ImGui::Button("Allow once")) session->decide(true);
         ImGui::SameLine();
