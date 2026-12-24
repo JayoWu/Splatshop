@@ -8,16 +8,26 @@ using namespace std::chrono_literals;
 void check(bool value,const char* what) { if (!value) throw std::runtime_error(what); }
 
 int main() try {
-    Registry r;
+    splat_editor::EditorApi api;
+    Registry r(api);
     int count=0;
     const auto mainThread=std::this_thread::get_id();
-    r.tool("change","test",{{"type","object"},{"required",{"x"}},
+    api.tool("change","test",{{"type","object"},{"required",{"x"}},
         {"properties",{{"x",{{"type","number"},{"minimum",1},{"maximum",2}}}}}},
         [&](const Json&)->Json {
             check(std::this_thread::get_id()==mainThread,"wrong thread");
             return {{"counter",++count}};
         });
-    r.resource("splatshop://test/state","test",[&](const Json&)->Json {return {{"count",count}};});
+    api.resource("splatshop://test/state","test",[&](const Json&)->Json {return {{"count",count}};});
+    api.validate("change",{{"x",1}});
+    check(api.read("splatshop://test/state").at("count")==0,"preflight executed a command");
+    check(std::async(std::launch::async,[&] {
+        try { api.invoke("change",{{"x",1}}); return false; }
+        catch (const std::logic_error&) {}
+        try { api.read("splatshop://test/state"); return false; }
+        catch (const std::logic_error&) {}
+        return true;
+    }).get() && count==0,"editor state accessed from a foreign thread");
     auto req=[](std::string method,Json p=Json::object())->Json {
         return {{"jsonrpc","2.0"},{"id","test"},{"method",method},{"params",p}};
     };

@@ -1,12 +1,14 @@
 #pragma once
-#include "Protocol.h"
+#include "editor/EditorApi.h"
 #include <glm/glm.hpp>
 
 struct SplatEditor;
 namespace splat_mcp {
-Registry editorTools(SplatEditor* editor);
-void proxyTools(Registry& registry,SplatEditor* editor);
-void selectorTools(Registry& registry,SplatEditor* editor);
+using splat_editor::Json;
+using splat_editor::EditorApi;
+void registerEditorTools(EditorApi& api,SplatEditor* editor);
+void proxyTools(EditorApi& registry,SplatEditor* editor);
+void selectorTools(EditorApi& registry,SplatEditor* editor);
 inline Json object(Json properties=Json::object(), Json required=Json::array()) {
     return {{"type","object"},{"properties",properties},{"required",required},{"additionalProperties",false}};
 }

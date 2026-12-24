@@ -72,6 +72,8 @@ class VisualSelection:
         def error(text):
             return {"isError": True, "content": [{"type": "text", "text": text}]}
 
+        if name in ("editor_transaction", "job_start"):
+            return error("Use individual selection tools so the preview can be checked before editing.")
         if self.task == "preview" and name not in ("editor_state", "selection_state", "viewport_capture",
                 "depth_capture", "depth_pick", "selector_preview", "selector_state"):
             return error("Preview only. Leave the selection and scene unchanged.")

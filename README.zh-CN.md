@@ -10,6 +10,8 @@ Windows 版可从顶部 **AI Assistant** 打开独立助手，选择 Codex 登�
 
 通过 **Dev → MCP / Agent control → Start local MCP**，Agent 可以读取当前场景、拾取深度、管理图层、用笔刷或几何范围选择高斯、绘制与调色、三点配准、操作 GaussianSelector 和 Mesh Proxy、编辑相机关键帧及控制 TSOG 播放。还可导入 glTF/GLB、调整点径与网格材质、显示线框、测距、读取深度图、调整窗口分辨率，并切换四视图、Core-Tail 和 RaDe-GS。配置输出目录后还可以保存和打开工程及相机轨迹、导出 PLY 和录制 AVI。[MCP 接入、权限与示例](docs/mcp/usage.md)
 
+**Python SDK** 可用 Python 3.10 及以上版本连接当前编辑器，无需第三方运行时依赖。脚本可将多条编辑操作合为一次撤销，查询或取消 GaussianSelector 和 Mesh Proxy 后台任务。[SDK 用法和 Truck 实测脚本](docs/editor/usage.md)
+
 ## 编译与启动
 
 ### Windows

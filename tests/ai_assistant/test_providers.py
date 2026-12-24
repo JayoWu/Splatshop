@@ -183,6 +183,20 @@ class RouterTests(unittest.TestCase):
         self.assertIn("viewport_capture", names)
         self.assertFalse(names & {"selector_preview", "selection_delete", "layer_delete"})
 
+    def test_workflow_payloads_require_loaded_schemas(self):
+        router, names = self.route("批量编辑，查看任务进度")
+        self.assertTrue({"editor_transaction", "job_list", "job_state"} <= names)
+        run = MagicMock(return_value={"isError": False})
+        batch = {"commands": [{"name": "layer_rename", "arguments": {"id": 4, "name": "Truck"}}]}
+        self.assertTrue(router.call("editor_transaction", batch, run)["isError"])
+        router.call(FIND, {"group": "workflows"}, run)
+        job = {"name": "job_start", "arguments": {"name": "selector_preview", "arguments": {}}}
+        self.assertTrue(router.call(CALL, job, run)["isError"])
+        run.assert_not_called()
+        router.call(FIND, {"group": "layers"}, run)
+        self.assertFalse(router.call("editor_transaction", batch, run)["isError"])
+        run.assert_called_once_with("editor_transaction", batch)
+
     def test_group_lookup_is_lazy_cached_and_cannot_execute(self):
         router, names = self.route("inspect the scene")
         self.describe.assert_called_once_with(["editor_state"])
@@ -295,6 +309,8 @@ class VisualSelectionTests(unittest.TestCase):
         self.blocked("selection_keep", **self.keep)
 
     def test_discovery_cannot_bypass_background_guard(self):
+        self.blocked("editor_transaction", commands=[{"name": "selection_keep", "arguments": self.keep}])
+        self.assertTrue(self.call("job_start", {"name":"selector_preview","arguments":{}})["isError"])
         for name in ("selection_delete", "selection_invert", "layer_delete"):
             router = ToolRouter([name], None)
             router.groups = {"other": [name]}

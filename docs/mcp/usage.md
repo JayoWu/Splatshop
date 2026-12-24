@@ -53,9 +53,15 @@ $ply = 'E:\CloudPointTest\data\models\truck\point_cloud\iteration_30000\point_cl
 
 只读资源有 `splatshop://scene/state`、`splatshop://camera/state`、`splatshop://render/state`、`splatshop://mesh-proxy/state` 和 `splatshop://selector/state`。关闭 GaussianSelector 构建选项时，最后一项和三个选区工具会自动省略。
 
+### 事务与后台任务
+
+- `editor_transaction` 接收 `{"label":"重命名并锁定","commands":[{"name":"layer_rename","arguments":{"id":27,"name":"Truck"}},{"name":"layer_lock","arguments":{"id":27,"locked":true}}]}`。请先用当前图层 ID 替换示例中的 27。每批 1–32 个可撤销操作，完整校验后在编辑器线程执行，成功后可一次撤销。
+- `job_start` 接收 `{"name":"mesh_proxy_build","arguments":{"source":"selection","resolution":64}}`，也支持 `selector_preview`。用 `job_list` 查看任务，向 `job_state` 或 `job_cancel` 传入返回的 `{"id":1}`，替换为实际任务编号。成功后需单独处理预览。
+- [Python SDK、事务白名单和任务状态](../editor/usage.md)
+
 ### 工程、图层与选区编辑
 
-启用 GaussianSelector 的版本共有 59 个工具和 5 个只读资源。内置 AI Assistant 与外部 MCP 客户端共用这些工具。内置助手会逐次确认写操作。外部 MCP 客户端获得配对令牌后可直接调用写操作，请只连接可信客户端。
+启用 GaussianSelector 的版本共有 64 个工具和 5 个只读资源。内置 AI Assistant 与外部 MCP 客户端共用 Editor API。助手会在执行写操作前请求确认，事务会展示所有子操作并整批确认。外部 MCP 客户端获得配对令牌后可直接调用写操作，请只连接可信客户端。
 
 默认不允许写文件。启动前将 `SPLATSHOP_MCP_OUTPUT_ROOT` 指向一个已存在的独立输出目录。模型导入仍使用 `SPLATSHOP_MCP_ASSET_ROOT`。以下示例在仓库根目录下启动。
 
@@ -174,6 +180,6 @@ python -B tests/mcp/editor_smoke.py $ply --editing --p1 --p2
 ## 新功能怎样接入
 
 1. 业务模块提供可复用的控制方法和只读快照，例如 [Mesh Proxy 控制类型](../../src/mesh_proxy/Control.h)。避免业务代码依赖 MCP 或 HTTP。
-2. 在 [src/mcp](../../src/mcp) 中为模块注册资源和工具，声明参数范围与副作用。可参考 [ProxyTools.cpp](../../src/mcp/ProxyTools.cpp)。`--mcp-catalog` 注册时没有编辑器实例，只有处理实际请求的回调才能访问实例。
-3. [Protocol.cpp](../../src/mcp/Protocol.cpp) 使用注册时声明的 schema 校验参数。[Server.cpp](../../src/mcp/Server.cpp) 在网络线程接收和排队，渲染完成后主线程每帧处理一个请求。耗时任务返回状态，客户端通过查询跟进。
+2. 在 [src/mcp](../../src/mcp) 的模块适配器中向 [EditorApi](../../src/editor/EditorApi.h) 注册资源和工具，声明参数范围与副作用。可参考 [ProxyTools.cpp](../../src/mcp/ProxyTools.cpp)。`--mcp-catalog` 注册时没有编辑器实例，只有处理实际请求的回调才能访问实例。
+3. [EditorApi.cpp](../../src/editor/EditorApi.cpp) 统一校验参数并检查调用线程。[Protocol.cpp](../../src/mcp/Protocol.cpp) 负责 JSON-RPC 请求与响应。[Server.cpp](../../src/mcp/Server.cpp) 在网络线程接收和排队，渲染完成后主线程每帧处理一个请求。耗时任务返回状态，客户端通过查询跟进。
 4. 为参数校验和异常路径补充 [协议测试](../../tests/mcp/protocol_tests.cpp)，为实际编辑流程补充 [端到端测试](../../tests/mcp/editor_smoke.py)。

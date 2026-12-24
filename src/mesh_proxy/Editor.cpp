@@ -161,7 +161,7 @@ struct Editor::State {
     std::unique_ptr<BoxTool> boxes;
     Settings settings;
     std::weak_ptr<SNSplats> source;
-    uint64_t epoch=0, revision=0;
+    uint64_t epoch=0, revision=0, request=0;
     unsigned count=0;
     std::future<Prepared> job;
     std::unique_ptr<Session> session;
@@ -201,6 +201,7 @@ struct Editor::State {
             result.binding=seconds(t);
             return std::move(result);
         });
+        ++request;
     }
     void discard(bool editBoxes=false) {
         cancelled=true;
@@ -259,6 +260,7 @@ void Editor::demo(const std::filesystem::path& recipe,bool interactiveBox) {
 Status Editor::inspect() const {
     const auto& s=*state;
     Status result;
+    result.request=s.request;
     result.phase=s.run ? "demo" : s.job.valid() ? (s.cancelled ? "cancelling" : "building")
         : s.session ? "preview" : s.choosing() ? "boxes" : s.show ? "idle" : "closed";
     result.message=s.message;

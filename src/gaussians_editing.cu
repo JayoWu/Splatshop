@@ -262,9 +262,9 @@ void kernel_apply_transformation(
 	if(splatIndex >= first + count) return;
 
 	if(onlySelected){
-		bool isSelected = model.flags[splatIndex] & FLAGS_SELECTED;
-
-		if(!isSelected) return;
+		// Select-all can leave a selection bit on deleted rows. Match the live
+		// selection backed up by the editor so undo covers every transformed row.
+		if((model.flags[splatIndex] & (FLAGS_SELECTED | FLAGS_DELETED)) != FLAGS_SELECTED) return;
 	}
 
 	vec3 d_scale;

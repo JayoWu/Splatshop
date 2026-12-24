@@ -13,7 +13,7 @@ void check(bool ok, const std::string& message) {
 int main(int argc, char** argv) try {
     check(argc == 2, "Expected a loopback model URL");
     int reads = 0, edits = 0, captures = 0;
-    splat_mcp::Registry tools;
+    splat_editor::EditorApi tools;
     Json schema = {{"type","object"},{"properties",Json::object()},{"additionalProperties",false}};
     tools.tool("editor_state","Read layers",schema,[&](const Json&) {
         ++reads;
@@ -35,7 +35,15 @@ int main(int argc, char** argv) try {
         tools.tool(name,"Unrelated tool",schema,[](const Json&)->Json {
             throw std::runtime_error("Unrelated tool executed");
         });
-    assistant::Session s(std::move(tools));
+    int batches=0;
+    auto batchSchema=schema;
+    batchSchema["additionalProperties"]=true;
+    tools.tool("editor_transaction","Batch edits",batchSchema,[&](const Json& args) {
+        check(args.at("commands").size()==2,"Missing batch command");
+        ++batches;
+        return Json{{"changed",true}};
+    },false,true);
+    assistant::Session s(tools);
     auto wait = [&] {
         auto deadline = std::chrono::steady_clock::now() + 8s;
         while (s.busy() && !s.needsApproval()) {
@@ -91,6 +99,17 @@ int main(int argc, char** argv) try {
         s.transcript.push_back({"user",text});
         s.start(request);
     };
+    for (bool allow : {false,true}) {
+        s.clear();
+        ask("batch");
+        wait();
+        check(!batches && s.needsApproval() && s.proposal().at("name")=="editor_transaction"
+              && s.proposal().at("arguments").at("commands").size()==2, "Missing batch consent");
+        s.decide(allow);
+        wait();
+        check(!s.busy() && batches==int(allow), "Batch consent ignored");
+        if (allow) check(s.transcript.back().text=="batch ok",s.status);
+    }
     auto waitChunk = [&](const std::string& expected) {
         auto deadline = std::chrono::steady_clock::now() + 5s;
         while (s.busy() && s.streaming.empty() && std::chrono::steady_clock::now() < deadline) {

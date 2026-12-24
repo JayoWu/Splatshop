@@ -148,12 +148,12 @@ void setLayerTransform(SplatEditor& e, const std::shared_ptr<SceneNode>& node, c
         }
     };
     auto old=node->transform;
+    if (old==m) return;
     apply(m);
     e.addAction({.undo=[apply,old]{apply(old);},.redo=[apply,m]{apply(m);}});
 }
 
-Registry editorTools(SplatEditor* e) {
-    Registry r;
+void registerEditorTools(EditorApi& r,SplatEditor* e) {
     r.resource("splatshop://scene/state","Layer IDs, bounds, loading, TSOG playback and history.",[e](const Json&){return sceneState(*e);});
     r.resource("splatshop://camera/state","Viewport orbit and Camera Studio timeline.",[e](const Json&){return cameraState(*e);});
     r.resource("splatshop://render/state","Viewport dimensions and renderer.",[e](const Json&){return renderState(*e);});
@@ -264,6 +264,5 @@ Registry editorTools(SplatEditor* e) {
 #ifdef SPLATSHOP_ENABLE_GAUSSIAN_SELECTOR
     selectorTools(r,e);
 #endif
-    return r;
 }
 } // namespace splat_mcp

@@ -142,7 +142,7 @@ Json depthImage(SplatEditor& e,const Json& p) {
 }
 } // namespace
 
-void depthTool(Registry& r, SplatEditor* editor) {
+void depthTool(EditorApi& r, SplatEditor* editor) {
     r.tool("depth_pick","Pick one point in the last single desktop frame with Camera Studio closed. "
         "Use x,y in [0,1] from the top left of the whole viewport (or units=pixels in native resolution). "
         "Returns camera-space depth and world coordinates, or hit=false. Does not move the cursor.",

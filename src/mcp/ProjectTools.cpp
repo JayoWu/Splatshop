@@ -217,7 +217,7 @@ Json exportPly(SplatEditor& e,const Json& p) {
 }
 } // namespace
 
-void projectTools(Registry& r,SplatEditor* editor) {
+void projectTools(EditorApi& r,SplatEditor* editor) {
     Json text={{"type","string"}};
     r.tool("scene_save","Save a new project directory under SPLATSHOP_MCP_OUTPUT_ROOT. Includes static Gaussians, "
         "self-contained OBJ, point PLY, TSOG, layers and orbit camera. Existing files are never overwritten.",

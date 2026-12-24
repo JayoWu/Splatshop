@@ -30,7 +30,11 @@ Layer editable(SplatEditor& e,const Json& p,bool allowLocked=false) {
 }
 
 Json append(SplatEditor& e,const Layer& layer) {
-    auto previous=e.getSelectedNode();
+    // Projects can contain multiple selected nodes. Insertion changes all of them.
+    std::vector<Layer> previous;
+    e.scene.process<SceneNode>([&](Layer node) {
+        if (node->selected) previous.push_back(node);
+    });
     auto insert=[&e,layer] {
         e.scene.world->children.push_back(layer);
         e.scene.updateTransformations();
@@ -39,7 +43,8 @@ Json append(SplatEditor& e,const Layer& layer) {
     insert();
     e.addAction({.undo=[&e,layer,previous] {
         e.scene.world->remove(layer.get());
-        e.setSelectedNode(previous.get());
+        e.scene.deselectAllNodes();
+        for (const auto& node:previous) node->selected=true;
     },.redo=insert});
     return layerState(*layer);
 }
@@ -248,6 +253,8 @@ Json transformSelection(SplatEditor& e,const Json& p) {
     vec3 offset=p.contains("offset")?readVec(p.at("offset")):vec3(0);
     vec3 degrees=p.contains("degrees")?readVec(p.at("degrees")):vec3(0);
     vec3 scale=p.contains("scale")?readVec(p.at("scale")):vec3(1);
+    if (offset==vec3(0) && degrees==vec3(0) && scale==vec3(1))
+        return {{"affected",0},{"pivot",vec(pivot)},{"offset",vec(offset)}};
     auto rotation=glm::rotate(mat4(1),glm::radians(degrees.z),vec3(0,0,1));
     rotation=glm::rotate(rotation,glm::radians(degrees.y),vec3(0,1,0));
     rotation=glm::rotate(rotation,glm::radians(degrees.x),vec3(1,0,0));
@@ -269,7 +276,7 @@ Json transformSelection(SplatEditor& e,const Json& p) {
 }
 } // namespace
 
-void editTools(Registry& r,SplatEditor* e) {
+void editTools(EditorApi& r,SplatEditor* e) {
     auto id=integer(0,INT_MAX);
     Json text={{"type","string"}};
     r.tool("layer_create","Create and select an empty editable Gaussian layer.",
@@ -299,6 +306,7 @@ void editTools(Registry& r,SplatEditor* e) {
         object({{"id",id},{"name",text}},{"id","name"}),[e](const Json& p) {
             auto node=editable(*e,p);
             auto old=node->name, name=nameFor(p,"");
+            if (old==name) return layerState(*node);
             node->name=name;
             e->addAction({.undo=[node,old]{node->name=old;},.redo=[node,name]{node->name=name;}});
             return layerState(*node);

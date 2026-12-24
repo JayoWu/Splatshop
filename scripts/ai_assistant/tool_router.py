@@ -9,6 +9,7 @@ from visual_selection import object_task
 # Groups describe capabilities, never grant permissions. Intersect them with
 # the running editor's names (some builds omit GaussianSelector, for example).
 GROUPS = {
+    "workflows": "editor_transaction job_start job_state job_list job_cancel",
     "projects": "scene_import scene_import_gltf scene_open scene_save scene_export",
     "layers": "layer_set layer_create layer_delete layer_rename layer_duplicate layer_merge layer_lock history_step",
     "selection": "selection_state select_rectangle select_brush select_sphere select_box depth_pick",
@@ -26,6 +27,10 @@ GROUPS = {
 # Shortcuts keep common requests at zero discovery round trips. The model can
 # still discover any other registered action, including future additions.
 HINTS = (
+    (r"事务|批量编辑|一次撤销|transaction|batch edit", "editor_transaction"),
+    (r"停止任务|取消任务|cancel (?:the )?job", "job_cancel job_state"),
+    (r"后台任务|启动任务|异步|start (?:a )?job|async", "job_start job_state"),
+    (r"任务列表|任务进度|查看任务|job status|list jobs|job progress", "job_list job_state"),
     (r"截图|截屏|视口图|看图|(?:看|观察|描述|识别).{0,8}(?:画面|视口|场景里|这辆|这张图)"
      r"|(?:画面|场景|视口).{0,5}(?:有什么|是什么)|是什么颜色|screenshot|viewport image"
      r"|what (?:can you see|is visible)|describe (?:the |this )?(?:view|scene)", "viewport_capture"),
@@ -174,7 +179,13 @@ class ToolRouter:
             if (set(args) != {"name", "arguments"} or not isinstance(target, str) or
                     target not in self.discovered or not isinstance(arguments, dict)):
                 raise ProviderError("Only discovered editor tools can be called by name.")
-            return execute(target, arguments)
-        if name not in self.direct:
+            name, args = target, arguments
+        elif name not in self.direct:
             raise ProviderError("The requested tool is unavailable in this mode.")
+        if name in ("editor_transaction", "job_start"):
+            nested = args.get("commands") if name == "editor_transaction" else [args]
+            if not isinstance(nested, list) or not all(isinstance(op, dict) and isinstance(op.get("name"), str)
+                    and op["name"] in self.cache for op in nested):
+                return {"isError": True, "content": [{"type": "text", "text":
+                    "Load the schema of each operation with find_editor_tools before grouping or starting it."}]}
         return execute(name, args)

@@ -73,6 +73,10 @@ For recognized isolation requests, the worker checks that the preview was shared
 - 要去掉环境，可以输入“选中这个车，把周围环境删掉”。核对绿色区域是否覆盖车身和轮胎，留意路牌、围栏和地面。预览不准确时点 **Reject**，换角度或调整种子再试。单视图无法保证遮挡部分选得完整。
 - 对识别为去背景的请求，助手会检查本轮是否取得预览图，应用时核对预览编号，再核对该图层的选中数量。最后的 **selection_keep** 确认框会列出保留和软删除数量。它只处理指定图层，按一次 **Ctrl+Z** 可撤销这次软删除。数量相同的选区仍可能包含不同的高斯，确认期间请避免手动改动。
 
+### 批量编辑与任务
+
+助手可使用 [Editor API 的事务与后台任务](../editor/usage.md)。批量编辑前，确认框会列出每条操作及参数，允许一次即执行整批。每个子操作都需先加载其定义。视觉选区流程会单独确认预览、应用和保留选区，禁止借助事务或后台任务绕过检查。已启动的任务可在 **Dev → MCP / Agent control → Editor jobs** 查看和取消。
+
 ### 流式输出和连续对话
 
 - 回答随文字到达逐步显示。向上滚动可以阅读历史消息，回到底部后继续自动跟随。点 **Stop** 或遇到断流时，已显示的文字会标为 **Assistant (incomplete)**，后续提问不会带入这条未完成的对话。已经执行的编辑操作会保留。
@@ -86,7 +90,7 @@ For recognized isolation requests, the worker checks that the preview was shared
 
 The panel indexes the registry once. The local worker retrieves schemas by name through a private pipe and caches each definition for the turn. The two assistant-only helpers (`find_editor_tools` and `call_editor_tool`) keep the initial function list small across Codex, Responses and Chat Completions. A group lookup returns schemas without running editor code. An indirect call must refer to a tool discovered in this turn. The panel displays the real operation and arguments and applies its usual consent rules. External MCP clients still see the full registry. A lookup can add a model round trip when a request falls outside the local shortcuts.
 
-The Windows panel calls the in-process [MCP registry](../mcp/usage.md) on the render thread. External MCP access stays opt-in. The panel needs neither an HTTP listener nor a pairing token. Set `SPLATSHOP_MCP_ASSET_ROOT` for imports and `SPLATSHOP_MCP_OUTPUT_ROOT` to an existing output directory for project saves, PLY exports, camera paths and AVI recordings. Both are opt-in. Existing outputs are never overwritten. The assistant asks for confirmation before each edit, viewport capture or depth image. These prompts govern its own calls only.
+The Windows panel calls the shared [Editor API](../editor/usage.md) on the render thread. External MCP access stays opt-in. The panel needs neither an HTTP listener nor a pairing token. Set `SPLATSHOP_MCP_ASSET_ROOT` for imports and `SPLATSHOP_MCP_OUTPUT_ROOT` to an existing output directory for project saves, PLY exports, camera paths and AVI recordings. Both are opt-in. Existing outputs are never overwritten. The assistant asks for confirmation before each edit, viewport capture or depth image. For a transaction it displays all commands and asks once for the whole batch. These prompts govern its own calls only.
 
 One Python worker serves consecutive turns over private pipes. A Windows job object terminates the worker and its Codex child on cancellation, disconnect or reset. [Codex app-server](https://developers.openai.com/codex/app-server/) manages authentication. It must confirm isolated dynamic tools before receiving a prompt. The client reuses the ephemeral thread only while the tool definitions, instructions and completed history match. Otherwise it unsubscribes and starts a fresh thread on the same server. API providers use HTTP keep-alive and [streamed responses](https://developers.openai.com/api/docs/guides/streaming-responses/). The client waits for complete [function calls](https://developers.openai.com/api/docs/guides/function-calling/) before submitting any operation. API keys stay out of command arguments, URLs and diagnostic messages.
 

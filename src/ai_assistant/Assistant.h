@@ -1,8 +1,8 @@
 #pragma once
-struct SplatEditor;
+namespace splat_editor { class EditorApi; }
 
 namespace assistant {
-void setup(SplatEditor& editor);
+void setup(const splat_editor::EditorApi& api);
 bool visible();
 void toggle();
 void panel();

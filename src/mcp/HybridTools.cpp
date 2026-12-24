@@ -4,7 +4,7 @@
 #include "hybrid_scene/MeshStyle.h"
 
 namespace splat_mcp {
-void hybridTools(Registry& r,SplatEditor* e) {
+void hybridTools(EditorApi& r,SplatEditor* e) {
     auto id=integer(0,INT_MAX);
     r.tool("scene_import_gltf","Import a .gltf or .glb below SPLATSHOP_MCP_ASSET_ROOT. "
         "Relative buffers and textures must stay under that root. Adds one layer per triangle primitive as one undo step.",

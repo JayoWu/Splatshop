@@ -188,6 +188,7 @@ template<class Paint> Json editColors(SplatEditor& e,const Json& p,Paint paint) 
         throw std::invalid_argument("Specify id for whole-layer correction.");
     auto changes=std::make_shared<std::vector<ColorChange>>();
     size_t count=0;
+    bool matched=false;
     for (auto& s:scope(e,p)) {
         if (onlySelected && !s.selected) continue;
         auto& d=s.layer->dmng.data;
@@ -197,7 +198,9 @@ template<class Paint> Json editColors(SplatEditor& e,const Json& p,Paint paint) 
             for (size_t i=0;i<colors.size();++i) {
                 auto flags=s.flags[first+i];
                 if ((flags&FLAGS_DELETED) || (onlySelected && !(flags&FLAGS_SELECTED))) continue;
+                matched=true;
                 auto result=Color::fromNormalized(paint(colors[i].normalized()));
+                if (result.r==colors[i].r && result.g==colors[i].g && result.b==colors[i].b) continue;
                 result.a=colors[i].a;
                 change.rows.push_back({uint32_t(first+i),result});
             }
@@ -205,7 +208,8 @@ template<class Paint> Json editColors(SplatEditor& e,const Json& p,Paint paint) 
         count+=change.rows.size();
         if (!change.rows.empty()) changes->push_back(std::move(change));
     }
-    if (!count) throw std::runtime_error("No matching Gaussians to paint.");
+    if (!matched) throw std::runtime_error("No matching Gaussians to paint.");
+    if (!count) return {{"affected",0}};
     auto toggle=[changes]{for(auto& change:*changes) change.exchange();};
     toggle();
     e.addAction({.undo=toggle,.redo=toggle});
@@ -225,7 +229,7 @@ mat4 alignmentFrame(const Json& points) {
 }
 } // namespace
 
-void selectionTools(Registry& r,SplatEditor* e) {
+void selectionTools(EditorApi& r,SplatEditor* e) {
     auto id=integer(0,INT_MAX);
     auto mode=oneOf({"replace","add","subtract","intersect"});
     auto units=oneOf({"normalized","pixels"});

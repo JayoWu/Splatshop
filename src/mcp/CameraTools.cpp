@@ -31,7 +31,7 @@ fs::path newFile(const std::string& path,const std::string& extension) {
 }
 } // namespace
 
-void cameraTools(Registry& r,SplatEditor* e) {
+void cameraTools(EditorApi& r,SplatEditor* e) {
     Json text={{"type","string"}};
     auto index=integer(0,511);
     auto fov=num(5,150);

@@ -1,28 +1,20 @@
 #pragma once
-
-#include "json/json.hpp"
-#include <functional>
-#include <map>
-#include <string>
+#include "editor/EditorApi.h"
 
 namespace splat_mcp {
-using Json = nlohmann::json;
-using Handler = std::function<Json(const Json&)>;
+using splat_editor::Json;
 
-// Metadata, input checks and dispatch all use the same registration.
-// No window, scene or CUDA dependencies in the protocol layer.
+// Non-owning JSON-RPC view. No separate operation handlers or scene state.
 class Registry {
 public:
-    void tool(std::string name, std::string description, Json schema, Handler run,
-              bool readOnly = false, bool destructive = false);
-    void resource(std::string uri, std::string description, Handler read);
+    explicit Registry(const splat_editor::EditorApi& editor) : api(editor) {}
     Json catalog() const;
     Json handle(const Json& message) const;
 private:
-    struct Entry { Json metadata; Handler run; };
-    std::map<std::string,Entry> tools, resources;
+    const splat_editor::EditorApi& api;
 };
 
+Json toolResult(const splat_editor::EditorApi& api,const std::string& name,const Json& args,bool structured=true);
 Json failure(const Json& id, int code, const std::string& message);
 std::string encode(const Json& value);
 Json parseMessage(const std::string& body);

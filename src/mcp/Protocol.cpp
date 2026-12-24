@@ -1,47 +1,11 @@
 #include "Protocol.h"
-#include <cmath>
+#include <algorithm>
 #include <stdexcept>
 
 namespace splat_mcp {
 namespace {
 constexpr const char* latest = "2025-11-25";
 const Json versions = {"2025-11-25","2025-06-18","2025-03-26","2024-11-05"};
-
-void validate(const Json& value, const Json& schema, const std::string& path) {
-    auto reject = [&](const std::string& reason) { throw std::invalid_argument(path + ": " + reason); };
-    const auto& type = schema.at("type");
-    if (type == "object") {
-        if (!value.is_object()) reject("expected an object");
-        const auto& properties = schema.at("properties");
-        if (schema.contains("required")) for (const auto& key : schema.at("required"))
-            if (!value.contains(key.get<std::string>())) reject("missing " + key.get<std::string>());
-        for (auto& [key, item] : value.items()) {
-            if (!properties.contains(key)) reject("unknown field " + key);
-            validate(item,properties.at(key),path+"."+key);
-        }
-    } else if (type == "array") {
-        if (!value.is_array() || value.size() < schema.at("minItems").get<size_t>() ||
-            value.size() > schema.at("maxItems").get<size_t>()) reject("invalid array length");
-        for (size_t i=0; i<value.size(); ++i)
-            validate(value[i],schema.at("items"),path+"["+std::to_string(i)+"]");
-    } else if (type == "string") {
-        if (!value.is_string() || value.get_ref<const std::string&>().size() > 4096 ||
-            value.get_ref<const std::string&>().find(char(0)) != std::string::npos)
-            reject("expected a short string");
-    } else if (type == "boolean") {
-        if (!value.is_boolean()) reject("expected a boolean");
-    } else if (type == "number" || type == "integer") {
-        if (!value.is_number() || (type=="integer" && !value.is_number_integer()))
-            reject("expected "+type.get<std::string>());
-        double x=value.get<double>();
-        if (!std::isfinite(x) || x<schema.at("minimum").get<double>() || x>schema.at("maximum").get<double>())
-            reject("outside permitted range");
-    } else reject("unknown schema type");
-    if (schema.contains("enum")) {
-        auto& values = schema.at("enum");
-        if (std::find(values.begin(),values.end(),value)==values.end()) reject("unsupported value");
-    }
-}
 
 Json serverInfo() {
     return {{"protocolVersion",latest},{"capabilities",{{"resources",Json::object()},{"tools",Json::object()}}},
@@ -66,23 +30,28 @@ Json failure(const Json& id,int code,const std::string& message) {
     return {{"jsonrpc","2.0"},{"id",id},{"error",{{"code",code},{"message",message}}}};
 }
 
-void Registry::tool(std::string name,std::string description,Json schema,Handler run,bool readOnly,bool destructive) {
-    Json meta={{"name",name},{"description",description},{"inputSchema",schema},
-        {"annotations",{{"readOnlyHint",readOnly},{"destructiveHint",destructive},{"openWorldHint",false}}}};
-    if (!tools.emplace(name,Entry{meta,std::move(run)}).second) throw std::logic_error("Duplicate tool "+name);
-}
-
-void Registry::resource(std::string uri,std::string description,Handler read) {
-    Json meta={{"uri",uri},{"name",uri.substr(uri.find("://")+3)},{"description",description},
-               {"mimeType","application/json"}};
-    if (!resources.emplace(uri,Entry{meta,std::move(read)}).second) throw std::logic_error("Duplicate resource "+uri);
-}
-
 Json Registry::catalog() const {
-    Json t=Json::array(),r=Json::array();
-    for (const auto& [name,e]:tools) t.push_back(e.metadata);
-    for (const auto& [uri,e]:resources) r.push_back(e.metadata);
-    return {{"initialize",serverInfo()},{"versions",versions},{"tools",t},{"resources",r}};
+    auto result=api.catalog();
+    result["initialize"]=serverInfo();
+    result["versions"]=versions;
+    return result;
+}
+
+Json toolResult(const splat_editor::EditorApi& api,const std::string& name,const Json& args,bool structured) {
+    try {
+        auto result=api.invoke(name,args);
+        Json content=Json::array();
+        if (result.contains("_image")) {
+            content.push_back(std::move(result.at("_image")));
+            result.erase("_image");
+        }
+        content.push_back({{"type","text"},{"text",encode(result)}});
+        Json reply={{"content",std::move(content)},{"isError",false}};
+        if (structured) reply["structuredContent"]=std::move(result);
+        return reply;
+    } catch(const std::exception& err) {
+        return {{"isError",true},{"content",Json::array({{{"type","text"},{"text",err.what()}}})}};
+    }
 }
 
 Json Registry::handle(const Json& req) const {
@@ -111,30 +80,16 @@ Json Registry::handle(const Json& req) const {
     if (method=="resources/read") {
         if (!p.contains("uri") || !p.at("uri").is_string()) return failure(id,-32602,"Missing resource URI");
         const auto uri=p.at("uri").get<std::string>();
-        auto it=resources.find(uri);
-        if (it==resources.end()) return failure(id,-32002,"Unknown resource");
+        if (!api.hasResource(uri)) return failure(id,-32002,"Unknown resource");
         try {
-            auto text=encode(it->second.run(Json::object()));
+            auto text=encode(api.read(uri));
             return ok({{"contents",Json::array({{{"uri",uri},{"mimeType","application/json"},{"text",text}}})}});
         } catch(const std::exception& err) { return failure(id,-32603,err.what()); }
     }
     if (method!="tools/call") return failure(id,-32601,"Method not found");
     if (!p.contains("name") || !p.at("name").is_string()) return failure(id,-32602,"Missing tool name");
-    auto it=tools.find(p.at("name").get<std::string>());
-    if (it==tools.end()) return failure(id,-32602,"Unknown tool");
-    auto args=p.value("arguments",Json::object());
-    try {
-        validate(args,it->second.metadata.at("inputSchema"),"arguments");
-        auto result=it->second.run(args);
-        Json content=Json::array();
-        if (result.contains("_image")) {
-            content.push_back(std::move(result.at("_image")));
-            result.erase("_image");
-        }
-        content.push_back({{"type","text"},{"text",encode(result)}});
-        return ok({{"content",std::move(content)},{"structuredContent",std::move(result)},{"isError",false}});
-    } catch(const std::exception& err) {
-        return ok({{"isError",true},{"content",Json::array({{{"type","text"},{"text",err.what()}}})}});
-    }
+    const auto& name=p.at("name").get_ref<const std::string&>();
+    if (!api.has(name)) return failure(id,-32602,"Unknown tool");
+    return ok(toolResult(api,name,p.value("arguments",Json::object())));
 }
 } // namespace splat_mcp

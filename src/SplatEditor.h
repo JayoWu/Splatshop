@@ -47,6 +47,7 @@
 #include "utils.h"
 
 struct Action;
+namespace splat_editor { class EditorRuntime; }
 struct InputAction;
 #ifdef SPLATSHOP_ENABLE_GAUSSIAN_SELECTOR
 class GaussianSelectorRuntime;
@@ -107,6 +108,9 @@ struct CudaGlMappings{
 struct SplatEditor{
 	
 	inline static SplatEditor* instance;
+#ifdef SPLATSHOP_ENABLE_MCP
+	std::shared_ptr<splat_editor::EditorRuntime> editorRuntime;
+#endif
 
 	Scene scene;
 	shared_ptr<SNSplats> tempSplats = nullptr;

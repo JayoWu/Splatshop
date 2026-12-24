@@ -1,8 +1,8 @@
 #include "Session.h"
 
 namespace assistant {
-Session::Session(splat_mcp::Registry tools) : registry(std::move(tools)) {
-    auto snapshot = registry.catalog();
+Session::Session(const splat_editor::EditorApi& editor) : api(editor) {
+    auto snapshot = api.catalog();
     for (auto& tool : snapshot.at("tools")) {
         auto name = tool.at("name").get<std::string>();
         names.push_back(name);
@@ -85,10 +85,7 @@ void Session::decide(bool allow) {
 void Session::dispatch() {
     auto name = pending.at("name").get<std::string>();
     auto id = pending.at("id");
-    Json params = {{"name",name},{"arguments",pending.at("arguments")}};
-    auto response = registry.handle({{"jsonrpc","2.0"},{"id",id},{"method","tools/call"},{"params",params}});
-    auto& result = response.at("result");
-    result.erase("structuredContent"); // the MCP text block already contains the same data
+    auto result = splat_mcp::toolResult(api,name,pending.at("arguments"),false);
     bool failed = result.value("isError",false);
     transcript.push_back({"tool", name + (failed ? "  /  failed" : "  /  done")});
     runner.respond({{"id",id},{"result",std::move(result)}});
@@ -122,6 +119,17 @@ void Session::poll() {
             streaming.clear();
             auto name = event->at("name").get<std::string>();
             if (!disclosed.contains(name)) throw std::invalid_argument("Tool not loaded");
+            if (name == "editor_transaction" || name == "job_start") {
+                const auto& args=event->at("arguments");
+                api.validate(name,args);
+                auto check=[&](const Json& op) {
+                    auto inner=op.at("name").get<std::string>();
+                    if (!disclosed.contains(inner)) throw std::invalid_argument("Operation not loaded");
+                    api.validate(inner,op.at("arguments"));
+                };
+                if (name=="job_start") check(args);
+                else for (const auto& op:args.at("commands")) check(op);
+            }
             const auto& tool = catalog.at(name);
             pending = std::move(*event);
             if (tool.at("annotations").value("readOnlyHint",false) && !isImageCapture(tool.at("name")))

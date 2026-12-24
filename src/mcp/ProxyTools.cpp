@@ -16,7 +16,7 @@ Json status(SplatEditor& e) {
         ImGuizmo::DecomposeMatrixToComponents(&m[0][0],&center.x,&angles.x,&size.x);
         boxes.push_back({{"center",vec(b.center)},{"size",vec(b.size)},{"degrees",vec(angles)}});
     }
-    Json result={{"phase",s.phase},{"message",s.message},{"ready",s.ready},
+    Json result={{"phase",s.phase},{"message",s.message},{"ready",s.ready},{"request",s.request},
                  {"resolution",s.settings.resolution},{"opacity",s.settings.threshold},
                  {"selected",s.selected},{"boxes",boxes},{"active",s.selection.active},
                  {"highlight",s.selection.highlight}};
@@ -58,7 +58,7 @@ void updatePreview(Preview& a,const Json& p) {
 }
 } // namespace
 
-void proxyTools(Registry& r,SplatEditor* e) {
+void proxyTools(EditorApi& r,SplatEditor* e) {
     using namespace mesh_proxy;
     auto inspect=[e](const Json&){return status(*e);};
     r.resource("splatshop://mesh-proxy/state","Boxes, selected Gaussians, build phase and preview settings.",inspect);

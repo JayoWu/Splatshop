@@ -81,8 +81,19 @@ class Fixture(BaseHTTPRequestHandler):
             if prompt == "chat":
                 assert "tools" not in body
             else:
-                assert len(body["tools"]) == 10
+                assert len(body["tools"]) == 11
             self.send({"choices": [{"message": {"role": "assistant", "content": "mode ok"}}]})
+            return
+        if prompt == "batch":
+            if body["messages"][-1]["role"] == "tool":
+                assert json.loads(body["messages"][-1]["content"]) == {"changed": True}
+                msg = {"role": "assistant", "content": "batch ok"}
+            else:
+                ops = [{"name": "layer_lock", "arguments": {}} for _ in range(2)]
+                msg = {"role": "assistant", "content": None, "tool_calls": [{
+                    "id": "batch_call", "type": "function", "function": {
+                        "name": "editor_transaction", "arguments": json.dumps({"commands": ops})}}]}
+            self.send({"choices": [{"message": msg}]})
             return
         names = {t["function"]["name"] for t in body["tools"]}
         assert names == {"editor_state", "find_editor_tools", "call_editor_tool"}, names

@@ -80,7 +80,7 @@ Json preview(SplatEditor& e,const Json& params) {
 }
 } // namespace
 
-void selectorTools(Registry& r,SplatEditor* e) {
+void selectorTools(EditorApi& r,SplatEditor* e) {
     auto state=[e](const Json&){return inspect(*e);};
     r.resource("splatshop://selector/state","GaussianSelector progress and diagnostics.",state);
     r.tool("selector_state","Poll until ready or Failed, Stale, Cancelled or Inactive. previewSelected counts the green preview. scoped is the candidate count. Check viewport_capture before applying.",object(),state,true);

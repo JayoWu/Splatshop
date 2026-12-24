@@ -1,7 +1,6 @@
 #include "Assistant.h"
 #include "Prompt.h"
 #include "Session.h"
-#include "mcp/Tools.h"
 #include "imgui.h"
 #include <algorithm>
 #include <cstdio>
@@ -169,18 +168,28 @@ void actions() {
         auto name = proposal.at("name").get<std::string>();
         bool capture = isImageCapture(proposal.at("name"));
         bool keep = name == "selection_keep";
-        ImGui::TextColored(amber,"%s",capture ? (name=="depth_capture" ? "Share depth image?" : "Share viewport image?") :
-                           keep ? "Keep selection and remove the rest?" : "Apply editor operation?");
+        const auto& args=proposal.at("arguments");
+        bool batch=name=="editor_transaction";
+        if (batch)
+            ImGui::TextColored(amber,"Apply all %d edits as one undo step?",int(args.at("commands").size()));
+        else
+            ImGui::TextColored(amber,"%s",capture ? (name=="depth_capture" ? "Share depth image?" : "Share viewport image?") :
+                               keep ? "Keep selection and remove the rest?" :
+                               name=="job_start" ? "Start a background job?" : "Apply editor operation?");
         ImGui::BeginChild("##details",{0,100},true);
         ImGui::TextWrapped("%s   /   %s",name.c_str(),provider == Custom ? base : names[provider]);
-        const auto& args=proposal.at("arguments");
         if (keep && args.is_object() && args.contains("expectedLive") && args.at("expectedLive").is_number_unsigned()
                 && args.contains("expectedSelected") && args.at("expectedSelected").is_number_unsigned()) {
             auto live=args.at("expectedLive").get<unsigned long long>();
             auto selected=args.at("expectedSelected").get<unsigned long long>();
             if (live > selected) ImGui::TextWrapped("Keep %llu, soft-delete %llu. Undo with Ctrl+Z.",selected,live-selected);
         }
-        ImGui::TextWrapped("%s",args.dump().c_str());
+        if (batch) {
+            int index=0;
+            for (const auto& op:args.at("commands"))
+                ImGui::TextWrapped("%d. %s  %s",++index,op.at("name").get_ref<const std::string&>().c_str(),
+                                   op.at("arguments").dump().c_str());
+        } else ImGui::TextWrapped("%s",args.dump().c_str());
         ImGui::EndChild();
         if (ImGui::Button("Allow once")) session->decide(true);
         ImGui::SameLine();
@@ -225,8 +234,8 @@ void actions() {
 }
 } // namespace
 
-void setup(SplatEditor& editor) {
-    session = std::make_unique<Session>(splat_mcp::editorTools(&editor));
+void setup(const splat_editor::EditorApi& api) {
+    session = std::make_unique<Session>(api);
     const char* file = std::getenv("SPLATSHOP_FONT");
     if (!file) file = "C:/Windows/Fonts/msyh.ttc";
     std::error_code ec;

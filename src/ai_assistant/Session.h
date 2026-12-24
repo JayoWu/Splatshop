@@ -12,7 +12,7 @@ inline bool isImageCapture(const Json& name) {
 // until the user approves exactly that request, declines it, or stops the turn.
 class Session {
 public:
-    explicit Session(splat_mcp::Registry tools);
+    explicit Session(const splat_editor::EditorApi& api);
     void start(Json request);
     void cancel();
     void disconnect();
@@ -32,7 +32,7 @@ public:
 private:
     void dispatch();
     void finish(std::string message, bool error = false);
-    splat_mcp::Registry registry;
+    const splat_editor::EditorApi& api;
     Json catalog = Json::object(), names = Json::array(), pending;
     std::set<std::string> disclosed;
     bool chatOnly = false;

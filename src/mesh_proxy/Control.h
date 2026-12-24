@@ -1,6 +1,7 @@
 #pragma once
 #include "Proxy.h"
 #include "SelectionBox.h"
+#include <cstdint>
 #include <string>
 
 namespace mesh_proxy {
@@ -19,6 +20,7 @@ struct Preview {
     bool fixed=true, wire=false;
 };
 struct Status {
+    std::uint64_t request=0;
     std::string phase, message;
     Settings settings;
     BoxSelection selection;

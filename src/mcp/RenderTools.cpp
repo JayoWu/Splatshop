@@ -49,7 +49,7 @@ void setRenderer(SplatEditor& e,const std::string& renderer) {
         renderer=="sort_free"?SPLATRENDERER_SORT_FREE:SPLATRENDERER_PERSPECTIVE_CORRECT;
 }
 
-void renderTools(Registry& r,SplatEditor* e) {
+void renderTools(EditorApi& r,SplatEditor* e) {
     r.tool("render_multiview","Toggle four desktop views (perspective, front, top, side) with shared or independent "
         "submission. Enabling selects standard 3DGS and exits RaDe and Core-Tail.",
         object({{"enabled",boolean()},{"pipeline",oneOf({"shared","independent"})}},{"enabled"}),[e](const Json& p){
