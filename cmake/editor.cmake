@@ -9,6 +9,7 @@ target_link_libraries(splatshop_codec PUBLIC splatshop_editor_api)
 target_link_libraries(${TARGET_NAME} splatshop_codec)
 target_sources(${TARGET_NAME} PRIVATE
     src/editor/EditorRuntime.cpp src/editor/Transaction.cpp
+    src/editor/selection/SelectionEdit.cpp
     src/editor/queries/DepthPick.cpp src/editor/queries/SelectionEvidence.cpp
     src/editor/queries/SceneState.cpp
     src/editor/operations/EditorTools.cpp src/editor/operations/EditTools.cpp
@@ -22,6 +23,9 @@ if(SPLATSHOP_BUILD_EDITOR_TESTS)
     add_executable(editor_job_tests tests/editor/jobs.cpp)
     target_link_libraries(editor_job_tests PRIVATE splatshop_editor_api)
     add_test(NAME editor_jobs COMMAND editor_job_tests)
+    add_executable(editor_selection_tests tests/editor/selection_rules.cpp)
+    target_include_directories(editor_selection_tests PRIVATE src)
+    add_test(NAME editor_selection_rules COMMAND editor_selection_tests)
     find_package(Python3 3.10 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         add_test(NAME editor_python_sdk COMMAND "${Python3_EXECUTABLE}" -B

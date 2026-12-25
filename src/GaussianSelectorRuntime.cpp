@@ -3,6 +3,8 @@
 #include "GaussianSelectorRuntime.h"
 
 #include "SceneSnapshotAdapter.h"
+#include "editor/selection/SelectionEdit.h"
+#include "scene/GaussianBatch.h"
 #include "SplatEditor.h"
 #include "tsog/TsogSceneNode.h"
 #include "actions/InputAction.h"
@@ -63,31 +65,6 @@ std::size_t checkedAdd(std::size_t a, std::size_t b, const char* label) {
 		throw std::overflow_error(std::string(label) + " size overflow");
 	return a + b;
 }
-
-struct GaussianSelectorSelectionUndoAction : Action {
-	std::shared_ptr<SNSplats> node;
-	uint64_t indexEpoch = 0;
-	uint32_t count = 0;
-	CUdeviceptr swapMask = 0;
-
-	~GaussianSelectorSelectionUndoAction() {
-		if(swapMask) CURuntime::free(swapMask);
-	}
-
-	void swap() {
-		if(!node || node->indexEpoch != indexEpoch || node->dmng.data.count != count) {
-			println("GaussianSelector undo refused: stale node/index epoch");
-			return;
-		}
-		auto* editor = SplatEditor::instance;
-		editor->prog_gaussians_editing->launch(
-			"kernel_swap_selection", {&node->dmng.data, &swapMask}, count);
-	}
-
-	void undo() override { swap(); }
-	void redo() override { swap(); }
-	int64_t byteSize() override { return swapMask ? CURuntime::getSize(swapMask) : 0; }
-};
 
 } // namespace
 
@@ -652,50 +629,25 @@ bool GaussianSelectorRuntime::apply(ApplyMode mode) {
 		return false;
 	}
 	const uint32_t n = target_->dmng.data.count;
-	std::vector<uint32_t> flags(n);
-	CURuntime::check(cuMemcpyDtoH(flags.data(), reinterpret_cast<CUdeviceptr>(target_->dmng.data.flags), n * sizeof(uint32_t)));
-	const std::size_t words = (n + 31u) / 32u;
-	std::vector<uint32_t> before(words), after(words);
+	const auto flags = gaussian_rows::read(target_->dmng.data.flags, n);
 	std::vector<uint8_t> domain(n, 0);
 	if(encodingRowToSnapshot_.empty()) {
 		for(const auto& row : *snapshotRows_) domain[row.identity.localIndex]=1;
 	} else {
 		for(auto row : encodingRowToSnapshot_) domain[(*snapshotRows_)[row].identity.localIndex]=1;
 	}
-	bool changed = false;
-	for(uint32_t i = 0; i < n; ++i) {
-		const bool was = (flags[i] & FLAGS_SELECTED) != 0;
-		const bool preview = maskGet(previewLocalWords_, i);
-		bool next = was;
-		if(domain[i] && (flags[i] & FLAGS_DELETED) == 0) {
-			switch(mode) {
-				case ApplyMode::Replace: next = preview; break;
-				case ApplyMode::Add: next = was || preview; break;
-				case ApplyMode::Subtract: next = was && !preview; break;
-				case ApplyMode::Intersect: next = was && preview; break;
-			}
-		}
-		if(was) before[i >> 5] |= 1u << (i & 31u);
-		if(next) after[i >> 5] |= 1u << (i & 31u);
-		changed |= was != next;
-	}
-	if(!changed) {
+	// The solver owns the domain. The editor records the same immutable
+	// mask and history action as geometric and ordinary selections.
+	for(uint32_t i = 0; i < n; ++i) if(flags[i] & FLAGS_DELETED) domain[i] = 0;
+	const auto delta = makeSelectionDelta(snapshotKey_, flags, previewLocalWords_, domain, mode, FLAGS_SELECTED);
+	if(delta.empty()) {
 		message_ = "Apply produced no selection change";
 		return false;
 	}
-	auto undo = std::make_shared<GaussianSelectorSelectionUndoAction>();
-	undo->node = target_;
-	undo->indexEpoch = target_->indexEpoch;
-	undo->count = n;
-	undo->swapMask = CURuntime::alloc("GaussianSelector selection before", words * sizeof(uint32_t));
-	CURuntime::check(cuMemcpyHtoD(undo->swapMask, before.data(), words * sizeof(uint32_t)));
-	CUdeviceptr afterMask = CURuntime::alloc("GaussianSelector selection after", words * sizeof(uint32_t));
-	CURuntime::check(cuMemcpyHtoD(afterMask, after.data(), words * sizeof(uint32_t)));
-	bool inverted = false;
-	editor_->prog_gaussians_editing->launch("kernel_set_selection",
-		{&target_->dmng.data, &afterMask, &inverted}, n);
-	CURuntime::free(afterMask);
-	editor_->addAction(undo);
+	splat_editor::SelectionMask change{target_};
+	change.words.resize((std::size_t(n) + 31) / 32);
+	for(auto i : delta.indices) change.words[i >> 5] |= 1u << (i & 31u);
+	splat_editor::commitSelectionMasks(*editor_, std::span(&change, 1));
 	message_ = "Selection applied as one exact Undo/Redo command";
 	return true;
 }

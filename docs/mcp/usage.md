@@ -64,7 +64,7 @@ $ply = 'E:\CloudPointTest\data\models\truck\point_cloud\iteration_30000\point_cl
 
 ### 工程、图层与选区编辑
 
-启用 GaussianSelector 的版本共有 66 个工具和 5 个只读资源。内置 AI Assistant 与外部 MCP 客户端共用 Editor API。助手会在执行写操作前请求确认，事务会展示所有子操作并整批确认。外部 MCP 客户端获得配对令牌后可直接调用写操作，请只连接可信客户端。
+启用 GaussianSelector 的版本共有 67 个工具和 5 个只读资源。内置 AI Assistant 与外部 MCP 客户端共用 Editor API。助手会在执行写操作前请求确认，事务会展示所有子操作并整批确认。外部 MCP 客户端获得配对令牌后可直接调用写操作，请只连接可信客户端。
 
 默认不允许写文件。启动前将 `SPLATSHOP_MCP_OUTPUT_ROOT` 指向一个已存在的独立输出目录。模型导入仍使用 `SPLATSHOP_MCP_ASSET_ROOT`。以下示例在仓库根目录下启动。
 
@@ -84,6 +84,7 @@ $env:SPLATSHOP_MCP_OUTPUT_ROOT = (New-Item -ItemType Directory -Force -Path .\bu
 | `layer_duplicate` | 按 `id` 复制图层，`name` 可选。TSOG 需要原始文件。 |
 | `layer_merge` | `{"id":24,"target":23}` 将源静态高斯层合入目标层，保留目标 ID 并移除源层。 |
 | `layer_lock` | `{"id":23,"locked":true}` 锁定，传 `false` 解锁。 |
+| `selection_all` | 全选可见且未锁定的静态 3DGS 图层中的存活高斯。可用 `id` 限定图层。 |
 | `selection_clear` | 清空普通高斯选区。 |
 | `selection_invert` | 在存活的高斯中反选。 |
 | `selection_delete` | 软删除选中的高斯，可撤销。图层 `count` 包含未压实的已删除行，导出只包含存活行。 |

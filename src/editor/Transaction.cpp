@@ -77,7 +77,7 @@ const std::vector<std::string>& transactionCommands() {
     static const std::vector<std::string> names={
         "layer_create","layer_rename","layer_lock","layer_set",
         "select_box","select_sphere","select_rectangle","select_brush",
-        "selection_clear","selection_invert","selection_delete","selection_keep",
+        "selection_all","selection_clear","selection_invert","selection_delete","selection_keep",
         "selection_restore","selection_transform","selection_duplicate",
         "paint_color","color_correction","align_three_points","mesh_settings","pointcloud_settings"
     };

@@ -1,6 +1,7 @@
 #include "SplatEditor.h"
 #include "editor/EditorAccess.h"
 #include "editor/GaussianScope.h"
+#include "editor/selection/SelectionEdit.h"
 #include "editor/queries/SelectionEvidence.h"
 #include "tsog/TsogSceneNode.h"
 #include <algorithm>
@@ -152,47 +153,24 @@ Json merge(SplatEditor& e,const Json& p) {
     return layerState(*target);
 }
 
-enum class Edit { Clear, Invert, Delete };
-
-Json changeFlags(SplatEditor& e,const Json& p,Edit op) {
-    auto changes=std::make_shared<FlagChanges>();
-    size_t selected=0,affected=0;
-    for (auto& s:scope(e,p)) {
-        FlagChange c{s.layer};
-        for (size_t i=0;i<s.flags.size();++i) {
-            auto f=s.flags[i];
-            if (!(f&FLAGS_DELETED) && ((f&FLAGS_SELECTED) || op==Edit::Invert))
-                c.rows.push_back(uint32_t(i));
-        }
-        if (op==Edit::Invert) selected+=s.live-s.selected;
-        affected+=c.rows.size();
-        if (!c.rows.empty()) changes->push_back(std::move(c));
+Json applySelection(SplatEditor& editor,const Json& args,SelectionOp op) {
+    requireEditableScene(editor);
+    LayerId id;
+    if (args.contains("id")) id=args.at("id").get<int64_t>();
+    std::optional<KeepExpectation> expected;
+    if (op==SelectionOp::Keep) {
+        expected=KeepExpectation{args.at("expectedSelected").get<size_t>(),args.at("expectedLive").get<size_t>()};
+        if (args.contains("expectedSignature")) expected->signature=args.at("expectedSignature").get<std::string>();
     }
-    if (op==Edit::Delete && !affected) throw std::runtime_error("No selected Gaussians.");
-    applyFlags(e,changes,FLAGS_SELECTED | (op==Edit::Delete ? FLAGS_DELETED : 0u));
-    return {{"affected",affected},{"selected",selected}};
-}
-
-Json keepSelection(SplatEditor& e,const Json& p) {
-    const auto layers=scope(e,p);
-    const auto& s=layers.front();
-    if (!s.selected || s.selected==s.live)
-        throw std::runtime_error("Select part of the layer before keeping the selection.");
-    if (s.selected!=p.at("expectedSelected").get<size_t>() || s.live!=p.at("expectedLive").get<size_t>())
-        throw std::runtime_error("Selection or live count changed. Check selection_state and preview again.");
-    if (p.contains("expectedSignature") && p.at("expectedSignature")!=selectionSignature(s))
-        throw std::runtime_error("Selection signature changed. Run selection_inspect and preview again.");
-
-    // Delete the complement directly so the foreground stays selected, including after undo.
-    auto changes=std::make_shared<FlagChanges>();
-    FlagChange change{s.layer};
-    change.rows.reserve(s.live-s.selected);
-    for (size_t i=0;i<s.flags.size();++i)
-        if (!(s.flags[i] & (FLAGS_SELECTED|FLAGS_DELETED))) change.rows.push_back(uint32_t(i));
-    changes->push_back(std::move(change));
-    applyFlags(e,changes,FLAGS_DELETED);
-    return {{"id",s.layer->ID},{"affected",s.live-s.selected},{"selected",s.selected},
-            {"live",s.selected},{"deleted",s.flags.size()-s.selected}};
+    const auto result=editSelection(editor,op,id,expected);
+    if (op==SelectionOp::Restore) return {{"affected",result.affected}};
+    Json reply={{"affected",result.affected},{"selected",result.selected}};
+    if (op==SelectionOp::Keep) {
+        reply["id"]=*id;
+        reply["live"]=result.selected;
+        reply["deleted"]=result.deleted;
+    }
+    return reply;
 }
 
 // Exact undo even for nonuniform scale. Store only selected rows, never a full GPU clone.
@@ -336,17 +314,22 @@ void editTools(EditorApi& r,SplatEditor* e) {
         object({{"id",id},{"target",id}},{"id","target"}),[e](const Json& p){return merge(*e,p);},false,true);
 
     auto byLayer=object({{"id",id}});
+    r.tool("selection_all","Select all live Gaussians on visible unlocked layers, optionally scoped to id.",
+        byLayer,[e](const Json& p){return applySelection(*e,p,SelectionOp::All);});
+    r.tool("selection_restore","Restore all soft-deleted Gaussians in the visible unlocked layer(s), optionally scoped to id. "
+        "Preserves current selection. Cannot recover compacted rows. Undoable.",
+        byLayer,[e](const Json& p){return applySelection(*e,p,SelectionOp::Restore);});
     r.tool("selection_clear","Clear ordinary Gaussian selection. Optional id limits scope, otherwise visible unlocked layers.",
-        byLayer,[e](const Json& p){return changeFlags(*e,p,Edit::Clear);});
+        byLayer,[e](const Json& p){return applySelection(*e,p,SelectionOp::Clear);});
     r.tool("selection_invert","Invert selection of live Gaussians on visible unlocked layers, optionally scoped to id.",
-        byLayer,[e](const Json& p){return changeFlags(*e,p,Edit::Invert);});
+        byLayer,[e](const Json& p){return applySelection(*e,p,SelectionOp::Invert);});
     r.tool("selection_delete","Soft-delete selected Gaussians on visible unlocked layers, optionally scoped to id. Undoable.",
-        byLayer,[e](const Json& p){return changeFlags(*e,p,Edit::Delete);},false,true);
+        byLayer,[e](const Json& p){return applySelection(*e,p,SelectionOp::Delete);},false,true);
     r.tool("selection_keep","Keep the selected Gaussians and soft-delete unselected ones on one visible, unlocked layer. "
         "Verify the foreground visually first. Pass selected and live from selection_state or selection_inspect for this id. "
         "Include expectedSignature from selection_inspect to reject same-count selection changes. One undo step.",
         object({{"id",id},{"expectedSelected",integer(1,INT_MAX)},{"expectedLive",integer(2,INT_MAX)},{"expectedSignature",text}},
-               {"id","expectedSelected","expectedLive"}),[e](const Json& p){return keepSelection(*e,p);},false,true);
+               {"id","expectedSelected","expectedLive"}),[e](const Json& p){return applySelection(*e,p,SelectionOp::Keep);},false,true);
     r.tool("selection_transform","Transform selected Gaussians on visible unlocked layers, optionally scoped to id. "
         "XYZ scale factors, XYZ rotation degrees and translation offset in world space. Pivot defaults to selection bounds center.",
         object({{"id",id},{"offset",xyz()},{"degrees",xyz(-36000,36000)},{"scale",xyz(0.0001,10000)},{"pivot",xyz()}}),

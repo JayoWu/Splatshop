@@ -71,20 +71,24 @@ template<class Inside> Json selectWhere(SplatEditor& e,const Json& p,Inside insi
     auto name=p.value("mode","replace");
     auto mode=name=="add" ? Mode::Add : name=="subtract" ? Mode::Subtract :
               name=="intersect" ? Mode::Intersect : Mode::Replace;
-    auto changes=std::make_shared<FlagChanges>();
+    std::vector<SelectionMask> changes;
     size_t selected=0,affected=0;
     for (auto& s:scope(e,p)) {
-        FlagChange c{s.layer};
+        SelectionMask mask{s.layer};
+        const auto before=affected;
         visitPositions(s,[&](uint32_t i,bool old,vec3 point) {
             const bool next=mode==Mode::Replace ? inside(point) : mode==Mode::Add ? old || inside(point) :
                             mode==Mode::Subtract ? old && !inside(point) : old && inside(point);
-            if (next!=old) c.rows.push_back(i);
+            if (next!=old) {
+                if (mask.words.empty()) mask.words.resize((s.flags.size()+31)/32);
+                mask.words[i/32]|=1u<<(i%32);
+                ++affected;
+            }
             if (next) ++selected;
         });
-        affected+=c.rows.size();
-        if (!c.rows.empty()) changes->push_back(std::move(c));
+        if (affected!=before) changes.push_back(std::move(mask));
     }
-    applyFlags(e,changes,FLAGS_SELECTED);
+    commitSelectionMasks(e,changes);
     return {{"selected",selected},{"affected",affected}};
 }
 
@@ -144,19 +148,6 @@ Json brush(SplatEditor& e,const Json& p) {
     });
 }
 
-Json restore(SplatEditor& e,const Json& p) {
-    auto changes=std::make_shared<FlagChanges>();
-    size_t restored=0;
-    for (auto& s:scope(e,p)) {
-        FlagChange c{s.layer};
-        for (size_t i=0;i<s.flags.size();++i)
-            if (s.flags[i]&FLAGS_DELETED) c.rows.push_back(uint32_t(i));
-        restored+=c.rows.size();
-        if (!c.rows.empty()) changes->push_back(std::move(c));
-    }
-    applyFlags(e,changes,FLAGS_DELETED);
-    return {{"affected",restored}};
-}
 
 // Store one packed color per changed row. Exchange makes undo and redo exact
 // without assuming that a nonlinear correction can be inverted.
@@ -269,9 +260,6 @@ void selectionTools(EditorApi& r,SplatEditor* e) {
             auto region=parseBox(p).region();
             return selectWhere(*e,p,[&](vec3 point){return region.contains(point);});
         });
-    r.tool("selection_restore","Restore all soft-deleted Gaussians in the visible unlocked layer(s), optionally scoped to id. "
-        "Preserves current selection. Cannot recover compacted rows. Undoable.",
-        object({{"id",id}}),[e](const Json& p){return restore(*e,p);});
     r.tool("paint_color","Blend the selected Gaussians' base RGB toward color [r,g,b] in [0,1]. "
         "Strength defaults to 1. Opacity and directional SH are unchanged. Undoable.",
         object({{"id",id},{"color",xyz(0,1)},{"strength",num(0,1)}},{"color"}),[e](const Json& p){

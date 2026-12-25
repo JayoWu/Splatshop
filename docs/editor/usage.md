@@ -20,6 +20,8 @@ SDK 只连接正在运行的本机编辑器，默认端口为 45678，自动读�
 
 ## 在脚本中组合操作
 
+`selection_all`、`selection_clear`、`selection_invert` 和 `selection_delete` 仅影响可见、未锁定图层中的存活高斯。指定 `id` 可以限制到单个图层。`selection_restore` 恢复仍在图层中的软删除行。`selection_keep` 必须指定图层和预期数量，建议同时传入 `selection_inspect` 的签名。撤销或重做使用原操作实际修改的行。重复全选或清空未发生变化时，已有的重做记录仍然有效。
+
 先在编辑器里选中一个已加载、未锁定的 3DGS 图层。以下代码保存当前视口截图，把该层改名并锁定，最后一步撤销整组修改。截图由脚本写入自己的工作目录。
 
 ```python
@@ -55,7 +57,7 @@ if tx.result["changed"]:
 |---|---|
 | 图层 | `layer_create`、`layer_rename`、`layer_lock`、`layer_set`（仅允许 `id` 和 `transform`） |
 | 选择 | `select_box`、`select_sphere`、`select_rectangle`、`select_brush` |
-| 编辑 | `selection_clear`、`selection_invert`、`selection_delete`、`selection_keep`、`selection_restore`、`selection_transform`、`selection_duplicate` |
+| 编辑 | `selection_all`、`selection_clear`、`selection_invert`、`selection_delete`、`selection_keep`、`selection_restore`、`selection_transform`、`selection_duplicate` |
 | 外观与配准 | `paint_color`、`color_correction`、`align_three_points`、`mesh_settings`、`pointcloud_settings` |
 
 ### 后台任务

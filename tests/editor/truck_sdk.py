@@ -26,12 +26,17 @@ def image(client, name):
     (OUT / f"{name}.jpg").write_bytes(data)
 
 
-def select_truck(tx, layer_id, config):
+def truck_boxes(layer_id, config):
     # Reproducible geometry fixture, separate from the seed-based selector job below.
     for i, coords in enumerate([config["min"] + config["max"], *config["includeBoxes"]]):
         pairs = list(zip(coords[:3], coords[3:]))
-        tx.call("select_box", id=layer_id, center=[(a+b)/2 for a, b in pairs],
-                size=[b-a for a, b in pairs], mode="add" if i else "replace")
+        yield dict(id=layer_id, center=[(a+b)/2 for a, b in pairs],
+                   size=[b-a for a, b in pairs], mode="add" if i else "replace")
+
+
+def select_truck(tx, layer_id, config):
+    for box in truck_boxes(layer_id, config):
+        tx.call("select_box", **box)
 
 
 def verify_transactions(client, key, config):
@@ -99,6 +104,55 @@ def verify_transactions(client, key, config):
     return selected
 
 
+def verify_selection_scope(client, key):
+    before = client.state()["scene"]
+    foreground = client.selection_state(key)
+    try:
+        client.call("selection_keep", id=key, expectedLive=N, expectedSelected=KEEP,
+                    expectedSignature="stale-at-same-count")
+    except EditorError as error:
+        assert "signature" in str(error).lower(), error
+    else:
+        raise AssertionError("Stale selection accepted")
+    assert client.state()["scene"] == before
+
+    other = client.call("selection_duplicate", id=key, name="Scope fixture")["id"]
+    copy = client.selection_state(other)
+    assert copy["live"] == KEEP
+    for guard in ("hidden", "locked"):
+        if guard == "hidden":
+            client.layer_set(other, visible=False)
+        else:
+            client.call("layer_lock", id=other, locked=True)
+        guarded = client.state()["scene"]
+        try:
+            client.call("selection_all", id=other)
+        except EditorError as error:
+            assert "visible, unlocked" in str(error), error
+        else:
+            raise AssertionError("Edited a protected layer")
+        assert client.state()["scene"] == guarded
+        assert client.call("selection_invert")["affected"] == N
+        assert client.selection_state(other) == copy
+        client.undo()
+        if guard == "hidden":
+            client.layer_set(other, visible=True)
+        else:
+            client.undo()  # unlock
+
+    depth = client.state()["scene"]["undoSteps"]
+    assert client.call("selection_invert")["affected"] == N+KEEP
+    assert client.state()["scene"]["undoSteps"] == depth+1
+    assert client.selection_state(key)["selected"] == N-KEEP
+    assert client.selection_state(other)["selected"] == KEEP-copy["selected"]
+    client.undo()
+    assert client.selection_state(other) == copy and client.selection_state(key) == foreground
+    client.undo()  # remove the duplicate, preserving the original selection
+    assert client.state()["scene"]["undoSteps"] == before["undoSteps"]
+    assert client.state()["scene"]["layers"] == before["layers"]
+    print("Stale signature, hidden and locked layers, multi-layer undo passed.", flush=True)
+
+
 def verify_jobs(client, key, config):
     # Mesh uses the selected body and wheels. Cancelling suppresses publication
     # while the worker drains. Terminal handles must not cancel a later job.
@@ -133,6 +187,11 @@ def verify_jobs(client, key, config):
         image(client, "selector-preview")
         applied = client.call("selector_finish", action="replace", expectedRequest=ready["request"])
         assert applied["sceneSelected"] == ready["previewSelected"]
+        result = client.call("selection_inspect", id=key)["signature"]
+        client.undo()
+        assert client.selection_state(key)["selected"] == 0
+        client.redo()
+        assert client.call("selection_inspect", id=key)["signature"] == result
         client.undo()
         assert client.selection_state(key)["selected"] == 0
         print("Selector cancelled, restarted and applied", ready["previewSelected"], flush=True)
@@ -156,6 +215,7 @@ def run(client, truck):
     print("Loaded", layer["count"], "Gaussians with", len(names), "operations", flush=True)
     image(client, "before")
     selected = verify_transactions(client, key, config)
+    verify_selection_scope(client, key)
     jobs = verify_jobs(client, key, config)
     before = client.state()
     with client.transaction("Isolate Truck") as tx:

@@ -22,6 +22,7 @@ using namespace std;
 #include "./libs/glm/glm/gtx/matrix_decompose.hpp"
 
 #include "utils.cuh"
+#include "editor/selection/SelectionRules.h"
 #include "HostDeviceInterface.h"
 #include "math.cuh"
 
@@ -133,23 +134,28 @@ vec3 getRayDir(vec2 pixelCoord, RenderTarget target){
 
 
 
-// Select all splats in model
+// Plan without modifying the scene. One warp owns each 32-row history word,
+// including the last partial word. Never branch out before the ballots.
 extern "C" __global__
-void kernel_select(CommonLaunchArgs args, GaussianData model, uint32_t* changedmask){
-	int index = blockDim.x * blockIdx.x + threadIdx.x;
+void kernel_plan_selection(const uint32_t* flags, uint32_t count, splat_editor::SelectionOp operation,
+                           uint32_t bits, uint32_t* plan) {
+    const uint32_t i=blockIdx.x*blockDim.x+threadIdx.x;
+    const uint32_t old=i<count ? flags[i] : 0;
+    const bool change=i<count && splat_editor::changesRow(operation,old&FLAGS_SELECTED,old&FLAGS_DELETED);
+    const uint32_t next=change ? old^bits : old;
+    const uint32_t changed=__ballot_sync(0xffffffffu,change);
+    const uint32_t selected=__ballot_sync(0xffffffffu,(next&(FLAGS_SELECTED|FLAGS_DELETED))==FLAGS_SELECTED);
+    if ((i&31u)==0 && i<count) {
+        plan[2+i/32]=changed;
+        if (changed) atomicAdd(plan,__popc(changed));
+        if (selected) atomicAdd(plan+1,__popc(selected));
+    }
+}
 
-	if(index >= model.count) return;
-
-	uint32_t flags = model.flags[index];
-	uint32_t newFlags = flags | FLAGS_SELECTED;
-
-	if(newFlags != flags){
-		model.flags[index] = newFlags;
-
-		if(changedmask){
-			setBit(changedmask, index);
-		}
-	}
+extern "C" __global__
+void kernel_apply_selection(uint32_t* flags, uint32_t count, const uint32_t* words, uint32_t bits) {
+    const uint32_t i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i<count && (words[i/32]&(1u<<(i%32)))) flags[i]^=bits;
 }
 
 // Deselect all splats in model
@@ -171,64 +177,6 @@ void kernel_deselect(CommonLaunchArgs args, GaussianData model, uint32_t* change
 		if(changedmask){
 			setBit(changedmask, index);
 		}
-	}
-}
-
-extern "C" __global__
-void kernel_invert_selection(CommonLaunchArgs args, GaussianData model){
-	int index = cg::this_grid().thread_rank();
-
-	if(index >= model.count) return;
-
-	uint32_t selectionFlag = model.flags[index] & FLAGS_SELECTED;
-	selectionFlag = !selectionFlag;
-
-	uint32_t mask = ~1;
-	model.flags[index] = (model.flags[index] & mask) | selectionFlag;
-}
-
-extern "C" __global__
-void kernel_delete_selection(GaussianData model, uint32_t* deletedMask){
-	int index = cg::this_grid().thread_rank();
-
-	if(index >= model.count) return;
-
-	uint32_t flags = model.flags[index];
-
-	bool isSelected = flags & FLAGS_SELECTED;
-	bool isDeleted = flags & FLAGS_DELETED;
-
-	if(isSelected && !isDeleted){
-
-		flags = flags | FLAGS_DELETED;
-		flags = flags & ~FLAGS_SELECTED;
-
-		model.flags[index] = flags;
-
-		if(deletedMask){
-			setBit(deletedMask, index);
-		}
-	}
-}
-
-extern "C" __global__
-void kernel_undelete_selection(GaussianData model, uint32_t* deletionmask){
-	int index = cg::this_grid().thread_rank();
-
-	if(index >= model.count) return;
-
-
-	bool bit = getBit(deletionmask, index);
-
-	if(bit){
-
-		uint32_t flags = model.flags[index];
-
-		// remove deletion flag, set selection flag
-		flags = flags & ~FLAGS_DELETED;
-		flags = flags | FLAGS_SELECTED;
-
-		model.flags[index] = flags;
 	}
 }
 
@@ -2077,13 +2025,6 @@ void kernel_filter(
 			}
 		}
 
-	});
-}
-
-extern "C" __global__
-void kernel_setFlags(GaussianData model, uint32_t newFlags){
-	process(model.count, [&](int index){
-		model.flags[index] = newFlags;
 	});
 }
 

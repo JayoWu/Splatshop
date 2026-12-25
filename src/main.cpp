@@ -237,6 +237,10 @@ int main(int argc, char** argv) {
 #endif
 #ifdef SPLATSHOP_ENABLE_AI_ASSISTANT
 			assistant::poll();
+#ifdef SPLATSHOP_SELECTION_TEST_HOST
+			extern void pollSelectionTest(SplatEditor&);
+			pollSelectionTest(*editor);
+#endif
 #endif
 		},
 		[&]() {

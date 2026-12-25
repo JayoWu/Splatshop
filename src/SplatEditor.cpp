@@ -1,5 +1,7 @@
 #include "SplatEditor.h"
 #include "camera_studio/EditorCameraStudioHost.h"
+#include "editor/EditorAccess.h"
+#include "editor/selection/SelectionEdit.h"
 #include "editor/EditorRuntime.h"
 #ifdef SPLATSHOP_ENABLE_AI_ASSISTANT
 #include "ai_assistant/Assistant.h"
@@ -689,23 +691,6 @@ void SplatEditor::touchGaussianContent(GaussianData& model, bool indicesChanged)
 	});
 }
 
-//void SplatEditor::setSelected(GaussianData& model){
-//
-//	// unselect all models
-//	scene.process<SNSplats>([&](SNSplats* node){
-//		if(node->dmng.data.locked) return;
-//
-//		void* changedmask = nullptr;
-//		prog_gaussians_editing->launch("kernel_deselect", {&launchArgs, &node->dmng.data, &changedmask}, node->dmng.data.count);
-//	});
-//
-//	// select specified
-//	if(!model.locked){
-//		void* changedmask = nullptr;
-//		prog_gaussians_editing->launch("kernel_select", {&launchArgs, &model, changedmask}, model.count);
-//	}
-//}
-
 void SplatEditor::transformAllSelected(mat4 transform){
 
 	scene.process<SNSplats>([&](SNSplats* node){
@@ -719,288 +704,38 @@ void SplatEditor::transformAllSelected(mat4 transform){
 
 }
 
-void SplatEditor::selectAll(){
-	
-	scene.process<SNSplats>([&](SNSplats* node){
+namespace {
+using splat_editor::SelectionOp;
 
-		if(node->dmng.data.locked) return;
-
-		void* changedmask = nullptr;
-		prog_gaussians_editing->launch("kernel_select", {&launchArgs, &node->dmng.data, &changedmask}, node->dmng.data.count);
-	});
+void runSelection(SplatEditor& editor, SelectionOp op, splat_editor::LayerId id={}) {
+    // Desktop hotkeys, the layer menu and VR use the same typed commands as
+    // EditorApi. No JSON, MCP server or nested history entry on this path.
+    try {
+        splat_editor::ensureFree(editor);
+        splat_editor::editSelection(editor,op,id);
+    } catch (const std::exception& error) {
+        println(stderr,"Selection skipped: {}",error.what());
+    }
+}
 }
 
 void SplatEditor::selectAllInNode_undoable(shared_ptr<SNSplats> node){
-
-	if(!node->visible) return;
-	if(node->locked) return;
-	
-	struct UndoData{
-		shared_ptr<SNSplats> node;
-		CUdeviceptr cptr_changedmask = 0;
-
-		~UndoData(){
-			println("Freeing SelectAllInNode Undodata");
-			if(cptr_changedmask) CURuntime::free(cptr_changedmask);
-		}
-	};
-
-	shared_ptr<UndoData> undodata = make_shared<UndoData>();
-
-	int requiredBytes = node->dmng.data.count / 8 + 4;
-	undodata->node = node;
-	undodata->cptr_changedmask = CURuntime::alloc("selectAllInNode changedmask", requiredBytes);
-	prog_gaussians_editing->launch("kernel_select", {&launchArgs, &node->dmng.data, &undodata->cptr_changedmask}, node->dmng.data.count);
-	
-	addAction({
-		.undo = [=](){
-			void* args[] = {&undodata->node->dmng.data, &undodata->cptr_changedmask};
-			prog_gaussians_editing->launch("kernel_deselect_masked", args, undodata->node->dmng.data.count);
-			
-		},
-		.redo = [=](){
-			void* args[] = {&undodata->node->dmng.data, &undodata->cptr_changedmask};
-			prog_gaussians_editing->launch("kernel_select_masked", args, undodata->node->dmng.data.count);
-		},
-	});
+    if (node) runSelection(*this,SelectionOp::All,node->ID);
 }
 
-void SplatEditor::selectAll_undoable(){
+void SplatEditor::selectAll_undoable(){ runSelection(*this,SelectionOp::All); }
+void SplatEditor::deselectAll_undoable(){ runSelection(*this,SelectionOp::Clear); }
+void SplatEditor::invertSelection_undoable(){ runSelection(*this,SelectionOp::Invert); }
+void SplatEditor::deleteSelection_undoable(){ runSelection(*this,SelectionOp::Delete); }
 
-	struct UndoData{
-		vector<SNSplats*> nodes;
-		vector<CUdeviceptr> changedmasks;
-
-		~UndoData(){
-			println("Freeing SelectAll Undodata");
-			for(CUdeviceptr cptr : changedmasks){
-				CURuntime::free(cptr);
-			}
-		}
-	};
-
-	shared_ptr<UndoData> undodata = make_shared<UndoData>();
-
-	scene.process<SNSplats>([&](SNSplats* node){
-
-		if(!node->visible) return;
-		if(node->locked) return;
-
-		int requiredBytes = node->dmng.data.count / 8 + 4;
-		CUdeviceptr cptr_changedmask = CURuntime::alloc("selectAll changedmask", requiredBytes);
-		prog_gaussians_editing->launch("kernel_select", {&launchArgs, &node->dmng.data, &cptr_changedmask}, node->dmng.data.count);
-
-		undodata->nodes.push_back(node);
-		undodata->changedmasks.push_back(cptr_changedmask);
-	});
-
-	addAction({
-		.undo = [=](){
-			for(int i = 0; i < undodata->nodes.size(); i++){
-				void* args[] = {&undodata->nodes[i]->dmng.data, &undodata->changedmasks[i]};
-				prog_gaussians_editing->launch("kernel_deselect_masked", args, undodata->nodes[i]->dmng.data.count);
-			}
-		},
-		.redo = [=](){
-			for(int i = 0; i < undodata->nodes.size(); i++){
-				void* args[] = {&undodata->nodes[i]->dmng.data, &undodata->changedmasks[i]};
-				prog_gaussians_editing->launch("kernel_select_masked", args, undodata->nodes[i]->dmng.data.count);
-			}
-		},
-	});
-}
-
+// Transient reset inside a larger interaction (rectangle drag or layer copy).
+// Its owner captures history and must also reset the brush highlight.
 void SplatEditor::deselectAll(){
-	
-	scene.process<SNSplats>([&](SNSplats* node){
-		if(node->hidden) return;
-		if(!node->visible) return;
-
-		uint64_t size = CURuntime::getSize(CUdeviceptr(node->dmng.data.flags));
-		// println("deselectAll");
-		// println("    node: {}", uint64_t(node));
-		// println("    node->name: {}", node->name);
-		// println("    node->count: {}", node->dmng.data.count);
-		// println("    flags size: {}", CURuntime::getSize(CUdeviceptr(node->dmng.data.flags)));
-		// println("    position size: {}", CURuntime::getSize(CUdeviceptr(node->dmng.data.position)));
-		// println("    position: {}", uint64_t(node->dmng.data.position));
-		// println("    flags: {}", uint64_t(node->dmng.data.flags));
-
-
-		void* changedmask = nullptr;
-		prog_gaussians_editing->launch("kernel_deselect", {&launchArgs, &node->dmng.data, &changedmask}, node->dmng.data.count);
-	});
-}
-
-void SplatEditor::deselectAll_undoable(){
-
-	struct UndoData{
-		vector<SNSplats*> nodes;
-		vector<CUdeviceptr> changedmasks;
-
-		~UndoData(){
-			println("Freeing DeselectAll Undodata");
-			for(CUdeviceptr cptr : changedmasks){
-				CURuntime::free(cptr);
-			}
-		}
-	};
-
-	shared_ptr<UndoData> undodata = make_shared<UndoData>();
-
-	scene.process<SNSplats>([&](SNSplats* node){
-
-		if(!node->visible) return;
-		if(node->locked) return;
-
-		int requiredBytes = node->dmng.data.count / 8 + 4;
-		CUdeviceptr cptr_changedmask = CURuntime::alloc("deselectAll changedmask", requiredBytes);
-		prog_gaussians_editing->launch("kernel_deselect", {&launchArgs, &node->dmng.data, &cptr_changedmask}, node->dmng.data.count);
-
-		undodata->nodes.push_back(node);
-		undodata->changedmasks.push_back(cptr_changedmask);
-	});
-
-	addAction({
-		.undo = [=](){
-			for(int i = 0; i < undodata->nodes.size(); i++){
-				void* args[] = {&undodata->nodes[i]->dmng.data, &undodata->changedmasks[i]};
-				prog_gaussians_editing->launch("kernel_select_masked", args, undodata->nodes[i]->dmng.data.count);
-			}
-		},
-		.redo = [=](){
-			for(int i = 0; i < undodata->nodes.size(); i++){
-				void* args[] = {&undodata->nodes[i]->dmng.data, &undodata->changedmasks[i]};
-				prog_gaussians_editing->launch("kernel_deselect_masked", args, undodata->nodes[i]->dmng.data.count);
-			}
-		},
-	});
-}
-
-void SplatEditor::invertSelection(){
-	
-	scene.process<SNSplats>([&](SNSplats* node){
-
-		if(node->locked) return;
-		if(!node->visible) return;
-
-		prog_gaussians_editing->launch("kernel_invert_selection", {&launchArgs, &node->dmng.data}, node->dmng.data.count);
-	});
-}
-
-void SplatEditor::invertSelection_undoable(){
-	
-	struct UndoData{
-		vector<SNSplats*> nodes;
-		vector<CUdeviceptr> selectionmasks;
-
-		~UndoData(){
-			println("Freeing invertSelection Undodata");
-			for(CUdeviceptr cptr : selectionmasks){
-				CURuntime::free(cptr);
-			}
-		}
-	};
-
-	shared_ptr<UndoData> undodata = make_shared<UndoData>();
-
-	scene.process<SNSplats>([&](SNSplats* node){
-		if(!node->visible) return;
-		if(node->locked) return;
-
-		int requiredBytes = node->dmng.data.count / 8 + 4;
-		CUdeviceptr cptr_selectionmask = CURuntime::alloc("invert selectionmask", requiredBytes);
-		
-		prog_gaussians_editing->launch("kernel_get_selectionmask", {&node->dmng.data, &cptr_selectionmask}, node->dmng.data.count);
-
-		bool inverted = true;
-		prog_gaussians_editing->launch("kernel_set_selection", {&node->dmng.data, &cptr_selectionmask, &inverted}, node->dmng.data.count);
-
-		undodata->nodes.push_back(node);
-		undodata->selectionmasks.push_back(cptr_selectionmask);
-	});
-
-	addAction({
-		.undo = [=](){
-			for(int i = 0; i < undodata->nodes.size(); i++){
-				bool inverted = false;
-				SNSplats* node = undodata->nodes[i];
-				void* args[] = {&node->dmng.data, &undodata->selectionmasks[i], &inverted};
-				prog_gaussians_editing->launch("kernel_set_selection", args, node->dmng.data.count);
-			}
-		},
-		.redo = [=](){
-			for(int i = 0; i < undodata->nodes.size(); i++){
-				bool inverted = true;
-				SNSplats* node = undodata->nodes[i];
-				void* args[] = {&node->dmng.data, &undodata->selectionmasks[i], &inverted};
-				prog_gaussians_editing->launch("kernel_set_selection", args, node->dmng.data.count);
-			}
-		},
-	});
-}
-
-void SplatEditor::deleteSelection(){
-
-	scene.process<SNSplats>([&](SNSplats* node) {
-		if(!node->visible) return;
-		if(node->locked) return;
-
-		void* deletionmask = nullptr;
-		prog_gaussians_editing->launch("kernel_delete_selection", {&launchArgs, &node->dmng.data, &deletionmask}, node->dmng.data.count);
-		node->contentRevision++;
-	});
-}
-
-void SplatEditor::deleteSelection_undoable(){
-	
-	struct UndoData{
-		vector<SNSplats*> nodes;
-		vector<CUdeviceptr> deletionmasks;
-
-		~UndoData(){
-			println("Freeing deleteSelection Undodata");
-			for(CUdeviceptr cptr : deletionmasks){
-				CURuntime::free(cptr);
-			}
-		}
-	};
-
-	shared_ptr<UndoData> undodata = make_shared<UndoData>();
-	
-	scene.process<SNSplats>([&](SNSplats* node) {
-		if (node->locked) return;
-		if (!node->visible) return;
-
-		int requiredBytes = node->dmng.data.count / 8 + 4;
-		CUdeviceptr cptr_deletionmask = CURuntime::alloc("deletionmask", requiredBytes);
-		cuMemsetD8(cptr_deletionmask, 0, requiredBytes);
-
-		prog_gaussians_editing->launch("kernel_delete_selection", {&node->dmng.data, &cptr_deletionmask}, node->dmng.data.count);
-		node->contentRevision++;
-
-		undodata->nodes.push_back(node);
-		undodata->deletionmasks.push_back(cptr_deletionmask);
-	});
-
-	addAction({
-		.undo = [=](){
-			for(int i = 0; i < undodata->nodes.size(); i++){
-				SNSplats* node = undodata->nodes[i];
-				void* args[] = {&node->dmng.data, &undodata->deletionmasks[i]};
-				prog_gaussians_editing->launch("kernel_undelete_selection", args, node->dmng.data.count);
-				node->contentRevision++;
-			}
-		},
-		.redo = [=](){
-			for(int i = 0; i < undodata->nodes.size(); i++){
-				SNSplats* node = undodata->nodes[i];
-				void* deletionmask = nullptr;
-				prog_gaussians_editing->launch("kernel_delete_selection", {&node->dmng.data, &deletionmask}, node->dmng.data.count);
-				node->contentRevision++;
-			}
-		},
-	});
+    scene.process<SNSplats>([&](SNSplats* node){
+        if (node->hidden || !node->visible || node->locked) return;
+        void* changedmask=nullptr;
+        prog_gaussians_editing->launch("kernel_deselect", {&launchArgs,&node->dmng.data,&changedmask},node->dmng.data.count);
+    });
 }
 
 void SplatEditor::deleteNode_undoable(shared_ptr<SceneNode> node){
@@ -2352,21 +2087,7 @@ void SplatEditor::applyDeletion(){
 
 }
 
-void SplatEditor::revertDeletion(){
-
-	scene.process<SNSplats>([&](SNSplats* node){
-
-		if(node->hidden) return;
-		if(node->locked) return;
-
-		GaussianData model = node->dmng.data;
-		uint32_t newFlags = 0;
-
-		prog_gaussians_editing->launchCooperative("kernel_setFlags", {&model, &newFlags});
-	});
-
-	//state.hasPendingDeletionTask = false;
-}
+void SplatEditor::revertDeletion(){ runSelection(*this,SelectionOp::Restore); }
 
 void SplatEditor::addAction(shared_ptr<Action> action){
 	history.resize(history.size() + history_offset);
@@ -2409,11 +2130,9 @@ void SplatEditor::undo(){
 
 void SplatEditor::redo(){
 	if(history_offset == 0) return;
-
-	history_offset++;
-	shared_ptr<Action> action = history[history.size() - 1 + history_offset];
-
+	auto action = history[history.size() + history_offset];
 	action->redo();
+	history_offset++;
 }
 
 void SplatEditor::clearHistory(){

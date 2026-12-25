@@ -349,10 +349,7 @@ struct SplatEditor{
 	// void setSelected(GaussianData& model);
 	void setSelectedNode(SceneNode* node);
 	void transformAllSelected(mat4 transform);
-	void selectAll();
 	void deselectAll();
-	void invertSelection();
-	void deleteSelection();
 	void createOrUpdateThumbnail(SceneNode* node);
 	void uploadSplats(SNSplats* node);
 	void drawGUI();
