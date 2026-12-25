@@ -1,6 +1,7 @@
 #pragma once
 #include "Runner.h"
 #include "SkillSession.h"
+#include "TaskMonitor.h"
 #include <set>
 #include <vector>
 
@@ -20,6 +21,12 @@ public:
     void clear();
     void poll();
     void decide(bool allow);
+    const auto& tasks() const { return monitor.history(); }
+    bool canPause() const { return skill.active() && pending.is_null(); }
+    bool canTakeSelection() const;
+    void setPaused(bool paused);
+    void takeOver(bool keepSelection=false);
+    bool undoTask(int taskId) { return !active && monitor.undo(api,taskId); }
     bool busy() const { return active; }
     bool needsApproval() const { return !pending.is_null() && !approved; }
     bool hideForCapture() const { return approved && isImageCapture(pending.at("name")); }
@@ -36,8 +43,9 @@ private:
     void finish(std::string message, bool error = false);
     const splat_editor::EditorApi& api;
     SkillSession skill;
+    TaskMonitor monitor;
     Json catalog = Json::object(), names = Json::array(), pending;
-    Json savedOrbit;
+    Json savedOrbit, pausedScene;
     std::set<std::string> disclosed;
     bool chatOnly = false;
     bool active = false, approved = false;

@@ -12,6 +12,7 @@ from ..vision import Observation, scan_views, verify_views
 
 Mode = Literal["preview", "select", "isolate"]
 Reviewer = Callable[[str, Sequence[Observation]], bool]
+Progress = Callable[[Object], None]
 
 
 @dataclass
@@ -85,27 +86,46 @@ class SelectionRuntime:
         return verify_views(views, min_coverage=self.min_coverage, min_projected=self.min_projected)
 
     def run(self, skill: Skill, layer_id: int, *, mode: Mode = "preview",
-            reviewer: Reviewer | None = None, expected_signature: str | None = None) -> Run:
+            reviewer: Reviewer | None = None, expected_signature: str | None = None,
+            progress: Progress | None = None) -> Run:
         """Observe, propose, test, optionally replan, and verify the committed outcome.
 
         Select and isolate require explicit modes. Isolate replays the reviewed
         proposal and guarded keep together so one undo restores the entire scene.
+        Progress receives independent, image-free snapshots at safe boundaries.
+        Raising during a trial discards it just like a failed review.
         """
         if mode not in ("preview", "select", "isolate"):
             raise ValueError("Use preview, select or isolate.")
         if type(layer_id) is not int or layer_id < 0:
             raise ValueError("Invalid 3DGS layer ID.")
+        def notify(phase: str, views: Sequence[Observation] = (), **details) -> None:
+            if not progress:
+                return
+            if views:
+                evidence = views[0].evidence
+                details.update(selected=evidence["selected"], live=evidence["live"], views=[
+                    dict(yaw=v.camera["yaw"], coverage=v.evidence["coverage"],
+                         projected=v.evidence["projectedFraction"], depth=v.depth["maskDepthFraction"])
+                    for v in views])
+            progress(deepcopy(dict(phase=phase, **details)))
+
+        notify("before")
         report = Run(before=scan_views(self.editor, layer_id))
+        notify("observed", report.before)
         initial = report.before[0].evidence
         if expected_signature is not None and initial["signature"] != expected_signature:
             raise EditorError("The selection changed since preview. Inspect the layer again.")
         feedback: list[str] = []
         for attempt in range(1, self.max_attempts + 1):
+            notify("propose", attempt=attempt)
             proposal = skill.propose(deepcopy(report.before), tuple(feedback))
             if proposal is None:
+                notify("no_proposal", reasons=feedback or ["No candidate was proposed."])
                 break
             boxes = deepcopy(list(proposal))
             report.events.append({"phase": "proposal", "attempt": attempt, "boxes": boxes})
+            notify("candidate", boxes=len(boxes))
             with self._trial(initial, boxes) as trial:
                 views = report.candidate = scan_views(self.editor, layer_id)
                 feedback = self._check(views)
@@ -119,8 +139,10 @@ class SelectionRuntime:
                 if mode == "isolate" and chosen["selected"] == chosen["live"]:
                     feedback.append("There is no background to remove.")
                 if not feedback and reviewer and reviewer("candidate", deepcopy(views)) is not True:
+                    notify("checked", views, reasons=["Candidate declined by reviewer."])
                     report.events.append({"phase": "declined", "stage": "candidate"})
                     return report
+                notify("checked", views, reasons=feedback)
                 report.events.append({"phase": "checked", "attempt": attempt, "reasons": feedback,
                                       "selected": chosen["selected"], "signature": chosen["signature"]})
                 if feedback:
@@ -132,7 +154,9 @@ class SelectionRuntime:
 
             # The first trial is discarded. Replay with the reviewed signature
             # inside a single native transaction, then check what was retained.
+            notify("apply")
             with self._trial(initial, boxes, chosen) as final:
+                notify("result")
                 after = report.after = scan_views(self.editor, layer_id)
                 problems = self._check(after)
                 for old, new in zip(views, after):
@@ -144,6 +168,7 @@ class SelectionRuntime:
                 if not problems and reviewer and reviewer("result", deepcopy(after)) is not True:
                     problems.append("Result declined by reviewer.")
                 report.events.append({"phase": "verified", "reasons": problems})
+                notify("verified", after, reasons=problems)
                 if not problems:
                     final.accept = True
                     report.status = "isolated"

@@ -170,7 +170,8 @@ void Runner::run() {
                     continue;
                 }
                 events.push_back(std::move(event));
-                if (kind == "tool" || kind == "describe" || kind == "skill_begin" || kind == "skill_end") {
+                if (kind == "tool" || kind == "describe" || kind == "skill_begin" ||
+                    kind == "skill_progress" || kind == "skill_end") {
                     wake.wait(lock, [&]{ return cancelled || reply.has_value(); });
                     if (cancelled) break;
                     auto data = std::move(*reply);

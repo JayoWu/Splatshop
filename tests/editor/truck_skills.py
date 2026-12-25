@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "tests/ai_assistant"))
 from skill_session import drive
 from loopback import Fixture
 
-OUT = ROOT / "build/editor-skills-results"
+OUT = Path(os.getenv("SPLATSHOP_SKILL_RESULTS", ROOT / "build/editor-skills-results"))
 
 
 class LocalModel(Fixture):
@@ -93,9 +93,20 @@ def run(editor, path):
         return "reject" if index == 2 else "allow"
 
     runner = Path(os.getenv("SPLATSHOP_SKILL_TEST_HOST", ROOT / "build/Release/assistant_skill_session.exe"))
+    if panel := os.getenv("SPLATSHOP_PANEL_TEST_HOST"):
+        ui, = drive(Path(panel).resolve(strict=True), editor.tools(), dispatch, ["preview"], decide)
+        assert ui == {"panel": "preview", "resumed": True, "images": 3}, ui
+        assert editor.state() == initial and editor.selection_state(key)["selected"] == 0
+        print("ImGui task panel started, paused, resumed, drew three views and restored the scene.", flush=True)
     isolate = '/skill depth {"ground_z":0,"mode":"isolate"}'
     answers = drive(runner.resolve(strict=True), editor.tools(), dispatch,
-                    ["/skills", '/skill depth {"ground_z":0}', isolate, isolate], decide)
+                    ["/skills", '/skill depth {"ground_z":0}', isolate, isolate], decide,
+                    controls={1: ["pause"]})
+    assert answers[1]["paused"] and answers[1]["task"]["images"] == [3, 3, 0]
+    assert answers[2]["task"]["state"] == "declined", answers[2]
+    task = answers[3]["task"]
+    assert task["state"] == "isolated" and task["images"] == [3, 3, 3] and task["editId"] > 0
+    assert task["candidatePassed"] and task["resultPassed"] and task["selected"] == evidence["selected"]
     print("Private pipe replies", [x["last"] for x in answers[1:]], flush=True)
     assert "current" in answers[0]["last"] and "preview" in answers[1]["last"]
     assert "declined" in answers[2]["last"] and "isolated" in answers[3]["last"]
@@ -138,8 +149,47 @@ def run(editor, path):
     editor.undo()
     assert editor.selection_state(key) == restored
     print("Loopback chat verified three different JPEGs, single-use token, matching result and undo.", flush=True)
+
+    # Exercise the same native controls used by the Tasks panel. A later manual
+    # edit must never be undone by an old task receipt.
+    edits = []
+
+    def control_dispatch(name, args):
+        if name == "history_step":
+            assert args["action"] == "undo" and args["expectedEditId"] > 0
+            before_undo = editor.selection_state(key)
+            if not edits:
+                assert before_undo["live"] == N and before_undo["selected"] == evidence["selected"]
+                (OUT / "takeover.jpg").write_bytes(editor.capture(1280))
+            else:
+                assert before_undo == isolated
+            if len(edits) == 2:
+                editor.call("layer_rename", id=key, name="Later manual edit")
+            edits.append(args["expectedEditId"])
+        return dispatch(name, args)
+
+    def control_decision(index, event):
+        if event["name"] == "selection_skill":
+            assert editor.selection_state(key) == restored and editor.state()["camera"] == initial["camera"]
+            return "allow"
+        assert event["name"] == "editor_transaction"
+        return "select" if index == 1 else "allow"
+
+    controls = drive(runner, editor.tools(), control_dispatch, [isolate] * 4, control_decision,
+                     controls={0: ["takeover"], 1: ["undo"], 2: ["pause", "undo"], 3: ["undo"]})
+    assert controls[0]["paused"] and controls[0]["task"]["state"] == "taken over"
+    assert controls[1]["task"]["state"] == "taken over" and controls[1]["undone"]
+    assert controls[2]["paused"] and controls[2]["undone"] and controls[2]["task"]["resultPassed"]
+    assert not controls[3]["undone"] and "latest edit" in controls[3]["undoMessage"], controls[3]
+    assert editor.state()["scene"]["layers"][0]["name"] == "Later manual edit"
+    assert editor.selection_state(key) == isolated
+    editor.undo()
+    editor.undo()
+    assert editor.selection_state(key) == restored and editor.state()["camera"] == initial["camera"]
+    print("Paused, resumed, took over the selection, undid exact edits and refused stale undo.", flush=True)
     (OUT / "report.json").write_text(json.dumps(dict(answers=answers, approvals=approvals,
-        modelSteps=model_steps, skills=catalog, isolated=isolated, restored=restored), indent=2), encoding="utf-8")
+        modelSteps=model_steps, controls=controls, skills=catalog, isolated=isolated, restored=restored),
+        indent=2), encoding="utf-8")
     print("Private pipe matched SDK, rejection left history intact, one undo restored", N, flush=True)
 
 

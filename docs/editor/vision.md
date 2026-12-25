@@ -21,7 +21,11 @@
 
 自然语言模式下，模型可以调用已注册的 `preview_skill_*`，或者给 GaussianSelector 提供种子。模型获准后接收三张候选图，须回传本轮一次性确认凭据才能继续。执行器重放经过核对的选区，比较选区标识、相机和投影，并复查结果。已有选区、图像种子和深度估计适用场景不同。
 
+[任务管理面板](../ai_assistant/usage.md#任务管理面板) 显示内置助手的三视图、检查结果和可接管的选区。每次隔离的编辑标识来自原生事务确认结果。`history_step` 的 `expectedEditId` 仅用于撤销，要求该标识对应当前历史栈顶的已接受编辑。
+
 ## 在外部 Python 中使用
+
+外部脚本可向 `Agent.run` 传入 `progress` 回调。回调接收分阶段的独立快照，包含尝试次数、计数、几何指标或失败原因，不包含图像或深度数组。回调在试改期间抛出异常会触发试改回滚。
 
 先打开一个静态 3DGS 场景，在 **Dev → MCP / Agent control** 打开本地服务，选中已加载、可见、未锁定的目标图层。请使用标准 3DGS 单视图，关闭 Camera Studio、Mesh Proxy 预览和其他编辑工具。[连接与权限](usage.md)
 
@@ -56,7 +60,7 @@ editor = Editor()
 layer = next(x for x in editor.state()["scene"]["layers"]
              if x["kind"] == "3dgs" and x["selected"])
 agent = Agent(editor, max_attempts=2)
-proposal = agent.run(DepthSubject(ground_z=0), layer["id"])
+proposal = agent.run(DepthSubject(ground_z=0), layer["id"], progress=print)
 print(proposal.status, proposal.events)
 for view in proposal.candidate:
     print(view.summary())

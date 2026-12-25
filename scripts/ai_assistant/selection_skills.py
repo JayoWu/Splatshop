@@ -87,10 +87,20 @@ class SelectionSkills:
         self.describe(sorted(REQUIRED))
         layer = target(self.editor, layer)
         self.session.control("skill_begin", {"skill": name, "id": layer, "mode": mode, "shareImages": share})
+        # Older hosts may still be running while the worker is upgraded.
+        panel = getattr(self.session, "task_panel", False)
+        if panel:
+            kwargs["progress"] = lambda event: self.session.control("skill_progress", event)
+        outcome = {"status": "failed"}
         try:
-            return self.agent.run(planner, layer, mode=mode, **kwargs)
+            result = self.agent.run(planner, layer, mode=mode, **kwargs)
+            outcome["status"] = result.status
+            return result
+        except (EditorError, ValueError) as exc:
+            outcome["message"] = str(exc)[:500]
+            raise
         finally:
-            self.session.control("skill_end", {})
+            self.session.control("skill_end", outcome if panel else {})
 
     def preview(self, name, args, *, applied=None):
         self.proof = None

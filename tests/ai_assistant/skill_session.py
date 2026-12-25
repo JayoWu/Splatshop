@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "python"))
 from splatshop import EditorError
 
 
-def drive(exe, tools, dispatch, commands, decide, *, port=None):
+def drive(exe, tools, dispatch, commands, decide, *, port=None, controls=None):
     env = dict(os.environ, SPLATSHOP_PYTHON=sys.executable)
     for key in ("OPENAI_API_KEY", "SPLATSHOP_MCP_TOKEN", "SPLATSHOP_MCP_PORT"):
         env.pop(key, None)
@@ -24,7 +24,7 @@ def drive(exe, tools, dispatch, commands, decide, *, port=None):
         process.stdin.flush()
 
     try:
-        send({"tools": tools, "commands": commands, "port": port})
+        send({"tools": tools, "commands": commands, "port": port, "controls": controls or {}})
         answers = []
         for line in process.stdout:
             event = json.loads(line)
@@ -82,13 +82,20 @@ def main(exe):
         return "stop" if index == 3 else "reject"
 
     box = '/skill box {"boxes":[{"center":[0,0,0],"size":[1,1,1]}],"mode":"select"}'
-    answers = drive(exe, tools, dispatch, ["/skills", "/skill current", "/skill current", box, box], decide)
+    answers = drive(exe, tools, dispatch, ["/skills", "/skill current", "/skill current", box, box, box], decide,
+                    controls={1: ["pause"], 5: ["takeover"]})
+    assert answers[1]["paused"] and answers[1]["task"]["candidatePassed"], answers
+    assert answers[1]["task"]["images"] == [3, 3, 0]
+    assert [x["task"]["state"] for x in answers[1:]] == [
+        "preview", "declined", "stopped", "declined", "taken over"], answers
+    assert answers[5]["paused"] and answers[5]["task"]["images"] == [3, 2, 0]
     assert "depth" in answers[0]["last"] and "current / preview / 3 views" in answers[1]["last"], answers
     assert "declined" in answers[2]["last"] and "Stopped" in answers[3]["done"], answers
     assert "declined" in answers[4]["last"], answers
     assert events == [(1, "selection_skill"), (2, "selection_skill"), (3, "selection_skill"),
-                      (3, "transaction_finish"), (4, "selection_skill"), (4, "transaction_finish")], events
-    assert scene.decisions == ["discard", "discard"] and scene.pending is None, scene.decisions
+                      (3, "transaction_finish"), (4, "selection_skill"), (4, "transaction_finish"),
+                      (5, "selection_skill")], events
+    assert scene.decisions == ["discard"] * 3 and scene.pending is None, scene.decisions
     assert (scene.state(), scene.evidence) == original
     print("Offline skill discovery, selection preview, reject and stop restored the camera and history.")
 

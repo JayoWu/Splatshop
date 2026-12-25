@@ -194,9 +194,11 @@ int main(int argc, char** argv) {
 
 	vector<fs::path> paths;
 	for (int i = 1; i < argc; ++i) {
-		if (fs::path(argv[i])=="--ai-assistant") {
+		if (fs::path(argv[i])=="--ai-assistant" || fs::path(argv[i])=="--tasks") {
 #ifdef SPLATSHOP_ENABLE_AI_ASSISTANT
-			if (!assistant::visible()) assistant::toggle();
+			if (fs::path(argv[i])=="--tasks") {
+				if (!assistant::tasksVisible()) assistant::toggleTasks();
+			} else if (!assistant::visible()) assistant::toggle();
 #else
 			println(stderr,"AI Assistant was disabled at build time.");
 #endif

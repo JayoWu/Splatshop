@@ -48,7 +48,8 @@ def receive():
 
 
 class Session:
-    def __init__(self, names):
+    def __init__(self, names, task_panel=False):
+        self.task_panel = task_panel
         self.names = set(names)
         self.count = 0
         self.sequence = 0
@@ -65,7 +66,7 @@ class Session:
         return self.exchange("tool", name=name, arguments=args, **flags)
 
     def control(self, kind, args):
-        if kind not in ("skill_begin", "skill_end"):
+        if kind not in ("skill_begin", "skill_progress", "skill_end"):
             raise ProviderError("Invalid skill control message.")
         return self.exchange(kind, arguments=args)
 
@@ -94,7 +95,7 @@ def chat(provider, request):
     messages = request["messages"]
     mode = request.get("toolMode", "auto")
     tools = router.prepare(messages, mode)
-    session = Session(names)
+    session = Session(names, request.get("taskPanel", False))
     instructions = INSTRUCTIONS if tools else CHAT_ONLY
     execute = session.call
     task = object_task(messages[-1]["content"]) if tools else None
@@ -159,7 +160,8 @@ def serve():
                 if text.startswith("/skill"):
                     names = request.get("toolNames", [])
                     if request.get("selectionRuntime") and REQUIRED <= set(names):
-                        reply = SelectionSkills(Session(names), describe, "preview").local(text)
+                        session = Session(names, request.get("taskPanel", False))
+                        reply = SelectionSkills(session, describe, "preview").local(text)
                     else:
                         reply = "Local skills require Auto tools and a compatible editor."
                     emit("answer", text=reply)

@@ -13,7 +13,7 @@ struct GroupAction final : Action {
     // Only provisional actions hold the displaced redo branch. A later edit
     // must never be undone by a delayed inspection or another client's reply.
     std::vector<std::shared_ptr<Action>> previousRedo;
-    int reviewId=0;
+    int reviewId=0, acceptedId=0;
 
     void undo() override {
         for (auto it=steps.rbegin(); it!=steps.rend(); ++it) (*it)->undo();
@@ -143,8 +143,18 @@ Json finishReview(SplatEditor& editor, const Json& args) {
         history.insert(history.end(),action->previousRedo.begin(),action->previousRedo.end());
         editor.history_offset=-static_cast<int>(action->previousRedo.size());
     }
+    if (accept) action->acceptedId=action->reviewId;
     action->reviewId=0;
     action->previousRedo.clear();
     return {{"accepted",accept},{"reviewId",args.at("reviewId")}};
+}
+
+void undoReviewedEdit(SplatEditor& editor, int expectedId) {
+    requireEditableScene(editor);
+    auto action=(editor.history_offset==0 && !editor.history.empty())
+        ? std::dynamic_pointer_cast<GroupAction>(editor.history.back()) : nullptr;
+    if (expectedId<=0 || !action || action->acceptedId!=expectedId)
+        throw std::runtime_error("This task is no longer the latest edit. No history was changed.");
+    editor.undo();
 }
 } // namespace splat_editor

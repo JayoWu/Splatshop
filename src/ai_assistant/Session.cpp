@@ -26,6 +26,7 @@ void Session::start(Json request) {
         // reach the model, and only described calls may reach the editor.
         request["toolNames"] = chatOnly ? Json::array() : names;
         request["cameraReview"] = !chatOnly;
+        request["taskPanel"] = !chatOnly;
         request["selectionRuntime"] = !chatOnly && api.has("selection_inspect") &&
             api.has("transaction_finish") && api.has("editor_transaction") &&
             api.has("depth_capture") && api.has("select_box") && api.has("selection_keep");
@@ -87,6 +88,9 @@ void Session::finish(std::string message, bool error) {
     }
     active = approved = false;
     pending = nullptr;
+    pausedScene = nullptr;
+    if (auto* t=monitor.current())
+        monitor.end(t->state=="declined" ? "declined" : error ? "failed" : "stopped",message);
     status = std::move(message);
     if (error) {
         runner.stop();
@@ -99,6 +103,68 @@ void Session::cancel() {
     finish("Stopped. Previous operations are kept.");
 }
 
+void Session::setPaused(bool pause) {
+    auto* task=monitor.current();
+    if (!task || !canPause() || task->paused==pause) return;
+    try {
+        auto scene=api.invoke("editor_state");
+        if (!pause && scene!=pausedScene) {
+            finish("Scene changed while paused. Run a fresh review.",true);
+            return;
+        }
+        pausedScene=pause ? std::move(scene) : Json(nullptr);
+        task->paused=pause;
+        status=pause ? "Paused. Resume or take over in Tasks." : "Resuming review...";
+    } catch (const std::exception& e) {
+        finish(e.what(),true);
+    }
+}
+
+bool Session::canTakeSelection() const {
+    return skill.active() && needsApproval() && pending.at("name")=="editor_transaction" &&
+        pending.at("arguments").at("commands").size()>1 && tasks().front().passed(1);
+}
+
+void Session::takeOver(bool keepSelection) {
+    auto* task=monitor.current();
+    if (!task || (keepSelection && !canTakeSelection())) return;
+    runner.stop();
+    // Taking over an isolate approval can commit just the reviewed boxes.
+    // Drop selection_keep, recheck the signature and discard on any mismatch.
+    try {
+        if (keepSelection) {
+            auto args=pending.at("arguments");
+            auto& commands=args.at("commands");
+            const auto keep=commands.back().at("arguments");
+            commands.erase(commands.end()-1);
+            args["label"]="Take over foreground selection";
+            auto result=api.invoke("editor_transaction",args);
+            skill.observe("editor_transaction",args,result);
+            auto actual=api.invoke("selection_inspect",{{"id",task->layer}});
+            if (actual.at("signature")!=keep.at("expectedSignature") ||
+                actual.at("live")!=keep.at("expectedLive") || actual.at("selected")!=keep.at("expectedSelected"))
+                throw std::runtime_error("Selection changed. Review again.");
+            if (result.at("changed")==true) {
+                Json accept={{"reviewId",result.at("reviewId")},{"action","accept"}};
+                auto receipt=api.invoke("transaction_finish",accept);
+                skill.observe("transaction_finish",accept,receipt);
+                if (receipt.at("accepted")==true) task->editId=receipt.at("reviewId").get<int>();
+            }
+        }
+        if (!skill.close()) {
+            finish("Could not restore the review. Check the scene and history.",true);
+            return;
+        }
+        const char* message=keepSelection ? "Selection ready for manual editing. Background kept."
+                                          : "Manual control restored. Completed edits are kept.";
+        monitor.end("taken over",message);
+        finish(message);
+        transcript.push_back({"partial",message});
+    } catch (const std::exception& e) {
+        finish(e.what(),true);
+    }
+}
+
 void Session::disconnect() {
     if (active) cancel();
     else runner.stop();
@@ -106,6 +172,7 @@ void Session::disconnect() {
 
 void Session::clear() {
     disconnect();
+    monitor.clear();
     transcript.clear();
     status.clear();
 }
@@ -113,10 +180,12 @@ void Session::clear() {
 void Session::decide(bool allow) {
     if (!needsApproval()) return;
     if (allow) {
+        if (auto* t=monitor.current()) t->state="running";
         approved = true;
         return;
     }
     runner.respond({{"id",pending.at("id")},{"denied",true}});
+    if (auto* t=monitor.current()) t->state="declined";
     pending = nullptr;
     status = "Declined";
 }
@@ -126,6 +195,7 @@ void Session::dispatch() {
     auto id = pending.at("id");
     if (pending.at("event")=="skill_begin") {
         skill.begin(pending.at("arguments"));
+        monitor.current()->state="running";
         runner.respond({{"id",id},{"result",Json::object()}});
         pending=nullptr;
         approved=false;
@@ -143,6 +213,7 @@ void Session::dispatch() {
     bool failed = result.value("isError",false);
     if (skill.active() && !failed) {
         skill.observe(name,pending.at("arguments"),result.at("structuredContent"));
+        monitor.observe(name,result);
         result.erase("structuredContent");
     }
     if (!skill.active() || failed)
@@ -154,7 +225,7 @@ void Session::dispatch() {
 }
 
 void Session::poll() {
-    if (!active) return;
+    if (!active || !pausedScene.is_null()) return;
     try {
         if (approved) {
             dispatch();
@@ -177,14 +248,22 @@ void Session::poll() {
         } else if (kind == "skill_begin") {
             if (chatOnly || skill.active() || !savedOrbit.is_null()) throw std::invalid_argument("Busy");
             SkillSession::validate(event->at("arguments"));
+            monitor.begin(event->at("arguments"));
             (*event)["name"]="selection_skill";
             pending=std::move(*event);
             status="Waiting for your approval";
+        } else if (kind == "skill_progress") {
+            if (!skill.active() || !monitor.current()) throw std::invalid_argument("No active review.");
+            monitor.progress(event->at("arguments"));
+            runner.respond({{"id",event->at("id")},{"result",Json::object()}});
         } else if (kind == "skill_end") {
             if (!skill.active() || !skill.close()) {
                 finish("Could not restore the skill preview. Check the scene and history.",true);
                 return;
             }
+            const auto& args=event->at("arguments");
+            monitor.end(monitor.current()->state=="declined" ? "declined" : args.value("status","finished"),
+                        args.value("message",""));
             runner.respond({{"id",event->at("id")},{"result",Json::object()}});
             status="Selection check complete";
         } else if (kind == "tool") {
@@ -208,7 +287,10 @@ void Session::poll() {
                 if (temporary || restore) throw std::invalid_argument("Nested camera review");
                 const bool ask=skill.needsApproval(name,event->at("arguments"));
                 pending=std::move(*event);
-                if (ask) status="Waiting for your approval";
+                if (ask) {
+                    monitor.current()->state="approval";
+                    status="Waiting for your approval";
+                }
                 else if (isImageCapture(name)) approved=true; // hide the panel for the next frame
                 else dispatch();
                 return;

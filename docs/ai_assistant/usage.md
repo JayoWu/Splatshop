@@ -14,6 +14,17 @@ The panel requires Python 3.10+ on PATH or an absolute path to `python.exe` in `
 
 With Auto tools enabled, type `/skills` to list registered planners or `/skill current` to review the selected Gaussians. For a centered subject with a known ground plane, try `/skill depth {"ground_z":0}`. These commands run through the private worker without a provider, key, HTTP listener or MCP build. They are omitted from later chat context. The default preview restores the scene. Add `"mode":"select"` or `"mode":"isolate"` to request a persistent edit. Review the approval before proceeding.
 
+### Task Manager
+
+Open **Tasks** or launch with `--tasks`. Select one visible, unlocked 3DGS layer. On **Selection reviews**, choose **Depth** with the calibrated world-space **Ground Z**, or **Current selection** for an existing selection. Choose **Preview** and **Start task** for a local dry run. **Select** keeps the checked selection. **Isolate** asks before hiding the other Gaussians. An assistant selection skill opens the same panel automatically.
+
+- Compare **Original**, **Candidate** and **Result** at the same angle. Click a thumbnail to switch angles and hover over the larger image to inspect it. The percentages show projected centers in frame, grid coverage and valid scene depth inside the mask. Check the subject and its boundaries visually.
+- **Pause** holds the next step. **Resume** checks for scene changes. **Take over** ends automation and restores temporary edits and the camera when still valid. At the isolation prompt, **Take over selection** replays only the verified boxes for manual editing, keeping the background.
+- **Undo task** checks the accepted edit ID against the latest history entry. A newer edit blocks it. The last four reviews are held in memory. **Clear** in AI Assistant also clears these reviews. Closing the last of the two panels stops active work.
+- **Background jobs** lists native editor jobs and supports cancellation where available. Pause and takeover apply to embedded selection reviews. External Python scripts can receive their own progress callbacks.
+
+### Providers
+
 | Provider | Setup |
 | --- | --- |
 | Codex / ChatGPT | Install Codex CLI on PATH or set `SPLATSHOP_CODEX` to its executable. Select **Sign in with ChatGPT** to reuse an existing ChatGPT session or complete login in the browser. **Load models** checks the current session. Leave the model blank for the Codex default. |
@@ -71,6 +82,15 @@ For recognized selection requests the worker offers registered planners as `prev
 
 发送普通对话会把问题、最近五轮已完成的对话、工具描述和调用结果交给所选服务。只读工具可以自动读取图层名、包围盒、相机、选择状态等。普通工具按次确认图像请求和写操作。选区技能按界面显示的范围授权一组临时操作，另行确认保留编辑。视口截图会隐藏助手面板，可能包含其他编辑器叠加界面。`depth_capture` 返回场景深度图，可选数值深度。接收图像的模型需要支持视觉输入。**Reject** 拒绝当前请求，**Stop** 停止本轮后续调用，已执行的操作会保留。**Clear** 清空本地对话，**Forget** 清除对应输入框的密钥，环境变量仍由系统管理。更换自定义地址会清除原地址的密钥。助手不会把输入的密钥保存到项目或配置文件。
 
+### 任务管理面板
+
+点顶部 **Tasks**，或用 `--tasks` 启动。助手调用选区技能时也会自动打开面板。**Selection reviews** 可以离线运行。先选中一个已加载、可见、未锁定的静态高斯图层。用对齐过地面的 Truck 场景时，选 **Depth**、**Ground Z = 0**、**Preview**，点击 **Start task**。其他场景需要填写实际地面高度。已有选区可以选 **Current selection**。
+
+- **Original / Candidate / Result** 分别显示原始、候选和隔离结果。点击缩略图切换视角，悬停在大图上放大。三项指标分别表示中心投影入画比例、网格覆盖率和掩码内有效深度比例。几何检查通过后仍需核对车轮、车底和地面。
+- **Pause / Resume** 在步骤间暂停和继续。暂停期间场景改变会中止续跑。**Take over** 停止自动操作并尝试恢复临时编辑和相机。选择 **Isolate** 后，在去背景确认时也可点 **Take over selection**，只保留复核过的盒选结果，背景不变。
+- **Undo task** 只撤销仍位于历史栈顶的该次编辑。预览不会产生撤销记录。最近四次复核图仅保留在内存中，助手的 **Clear** 会一并清空。关闭助手和任务面板两个窗口会停止当前任务。
+- **Background jobs** 显示编辑器原生后台作业，可取消支持取消的作业。暂停和接管适用于内置选区任务，独立运行的 Python 脚本可以通过回调获取自己的进度。
+
 ### 看图选物与去背景
 
 选中已加载、可见且未锁定的静态 3DGS 图层，切到标准 3DGS 单视图，关闭 Camera Studio 和 Mesh Proxy。把目标放到画面中央，选择支持图片和工具调用的模型，使用 **Auto tools**。**Look at view** 和 **Preview object** 会填入示例，按回车才发送。
@@ -107,6 +127,15 @@ The Windows panel and MCP have independent build switches. Both default to ON. S
 cmake -S . -B build -DSPLATSHOP_BUILD_EDITOR_TESTS=ON -DSPLATSHOP_BUILD_MCP_TESTS=ON
 cmake --build build --config Release --target SplatEditor assistant_tests assistant_skill_session assistant_prompt_tests mcp_tests
 ctest --test-dir build -C Release -R "assistant_|mcp_protocol" --output-on-failure
+```
+
+For a GPU check using the original Truck iteration 30,000 PLY, build the optional ImGui test host. It runs the production task panel in a hidden OpenGL context and writes the review images and a report to the chosen results directory.
+
+```powershell
+cmake --build build --config Release --target assistant_task_panel
+$env:SPLATSHOP_PANEL_TEST_HOST = (Resolve-Path build/Release/assistant_task_panel.exe).Path
+$env:SPLATSHOP_SKILL_RESULTS = Join-Path (Get-Location) "build/truck-panel-results"
+python -B tests/editor/truck_skills.py "D:\models\truck\point_cloud\iteration_30000\point_cloud.ply"
 ```
 
 With Codex CLI installed, run `python -B tests/ai_assistant/codex_loopback.py` from the repository root. This optional test uses a temporary Codex home, mocked sign-in and a local Responses endpoint to verify real app-server streaming, thread reuse, tool changes and JPEG delivery without submitting a live model request.

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from .client import Editor, Object
 from .skills import Skill, SkillRegistry, default_registry
-from .runtime import Mode, Reviewer, Run, SelectionRuntime
+from .runtime import Mode, Progress, Reviewer, Run, SelectionRuntime
 
 
 class Agent:
@@ -20,11 +20,11 @@ class Agent:
 
     def run(self, skill: Skill | str, layer_id: int, *, mode: Mode = "preview",
             parameters: Object | None = None, reviewer: Reviewer | None = None,
-            expected_signature: str | None = None) -> Run:
+            expected_signature: str | None = None, progress: Progress | None = None) -> Run:
         """Accept either an existing planner or an explicitly registered name."""
         if isinstance(skill, str):
             skill = self.registry.create(skill, parameters)
         elif parameters is not None:
             raise ValueError("Use parameters only with a registered skill name.")
         return self.runtime.run(skill, layer_id, mode=mode, reviewer=reviewer,
-                                expected_signature=expected_signature)
+                                expected_signature=expected_signature, progress=progress)

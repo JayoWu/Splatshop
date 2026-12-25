@@ -73,6 +73,31 @@ class AgentTests(unittest.TestCase):
                 self.agent.run(BoxSelection(boxes), 5, mode="isolate")
         self.assertEqual(self.editor.transactions, [])
 
+    def test_progress_is_detached_and_interruptible(self):
+        events = []
+
+        def report(snapshot):
+            events.append(deepcopy(snapshot))
+            json.dumps(snapshot, allow_nan=False)
+            snapshot.clear()
+
+        result = self.agent.run(self.skill, 5, mode="isolate", progress=report)
+        self.assertEqual(result.status, "isolated")
+        self.assertEqual([e["phase"] for e in events], [
+            "before", "observed", "propose", "candidate", "checked", "apply", "result", "verified"])
+        self.assertEqual(events[4]["selected"], 700)
+        self.assertEqual(len(events[-1]["views"]), 3)
+        self.assertNotIn("image", str(events))
+
+        def interrupt(event):
+            if event["phase"] == "checked":
+                raise RuntimeError("interrupted")
+
+        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            self.agent.run(self.skill, 5, progress=interrupt)
+        self.assertIsNone(self.editor.pending)
+        self.assertEqual(self.editor.decisions[-1], "discard")
+
     def test_default_preview_discards_and_select_accepts(self):
         skill = BoxSelection([BOX, dict(BOX, degrees=[0, 45, 0])])
         preview = self.agent.run(skill, 5)

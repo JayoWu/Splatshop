@@ -6,6 +6,7 @@
 #include "mesh_proxy/Control.h"
 #include "editor/queries/SceneState.h"
 #include "editor/EditorAccess.h"
+#include "editor/Transaction.h"
 
 
 namespace splat_editor {
@@ -100,10 +101,13 @@ void registerEditorTools(EditorApi& r,SplatEditor* e) {
             node->visible=p.value("visible",node->visible);
             return layerState(*node);
         });
-    r.tool("history_step","Undo or redo one editor action. Camera Studio uses a separate history.",
-        object({{"action",oneOf({"undo","redo"})}},{"action"}),[e](const Json& p){
+    r.tool("history_step","Undo or redo one action. For undo, expectedEditId requires that exact accepted review at the history tip.",
+        object({{"action",oneOf({"undo","redo"})},{"expectedEditId",integer(1,2147483647)}},{"action"}),[e](const Json& p){
             ensureFree(*e);
-            if (p.at("action")=="undo") e->undo(); else e->redo();
+            if (p.contains("expectedEditId")) {
+                if (p.at("action")!="undo") throw std::invalid_argument("expectedEditId applies only to undo.");
+                undoReviewedEdit(*e,p.at("expectedEditId").get<int>());
+            } else if (p.at("action")=="undo") e->undo(); else e->redo();
             return sceneState(*e);
         },false,true);
     r.tool("tsog_playback","Seek in seconds or control playback, rate and looping of a TSOG layer by id.",

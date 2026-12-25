@@ -63,6 +63,9 @@ void SplatEditor::makeMenubar(){
 		startHighlightButtonIf(assistant::visible());
 		if(ImGui::Button("AI Assistant")) assistant::toggle();
 		endHighlightButtonIf();
+		startHighlightButtonIf(assistant::tasksVisible());
+		if(ImGui::Button("Tasks")) assistant::toggleTasks();
+		endHighlightButtonIf();
 #endif
 
 		startHighlightButtonIf(settings.showDevStuff);

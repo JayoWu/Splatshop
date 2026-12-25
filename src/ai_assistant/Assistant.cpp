@@ -1,6 +1,7 @@
 #include "Assistant.h"
 #include "Prompt.h"
 #include "Session.h"
+#include "TaskPanel.h"
 #include "imgui.h"
 #include <algorithm>
 #include <cstdio>
@@ -14,8 +15,9 @@ constexpr const char* names[] = {"Codex", "OpenAI", "Custom"};
 constexpr const char* ids[] = {"codex", "openai", "custom"};
 const ImVec4 blue{0.42f,0.78f,1.f,1.f}, green{0.44f,0.88f,0.72f,1.f}, amber{1.f,0.75f,0.44f,1.f};
 std::unique_ptr<Session> session;
+const splat_editor::EditorApi* editorApi=nullptr;
 ImFont* font = nullptr;
-bool open = false, drawn = false;
+bool open = false, tasksOpen = false, drawn = false;
 int provider = Codex, protocol = 0;
 char model[3][192] = {"", "gpt-4.1-mini", ""};
 char keys[3][512]{};
@@ -263,6 +265,7 @@ void actions() {
 } // namespace
 
 void setup(const splat_editor::EditorApi& api) {
+    editorApi=&api;
     session = std::make_unique<Session>(api);
     const char* file = std::getenv("SPLATSHOP_FONT");
     if (!file) file = "C:/Windows/Fonts/msyh.ttc";
@@ -276,19 +279,22 @@ void setup(const splat_editor::EditorApi& api) {
 }
 
 bool visible() { return open; }
+bool tasksVisible() { return tasksOpen; }
+void toggleTasks() {
+    tasksOpen=!tasksOpen;
+    if (!tasksOpen && !open) session->disconnect();
+}
 void toggle() {
     open = !open;
     focusPrompt = open;
-    if (!open) session->disconnect();
+    if (!open && !tasksOpen) session->disconnect();
 }
 
 void panel() {
-    if (!open || session->hideForCapture()) return;
+    if (!tasksOpen || session->tasks().empty()) releaseTaskImages();
+    if ((!open && !tasksOpen) || session->hideForCapture()) return;
     drawn = true;
     auto screen = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos({std::max(12.f,screen.x - 466),128},ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize({448,std::clamp(screen.y - 156,475.f,660.f)},ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSizeConstraints({360,360},{2000,2000});
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{14,12});
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{8,5});
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{8,7});
@@ -296,33 +302,46 @@ void panel() {
     ImGui::PushStyleColor(ImGuiCol_WindowBg,{0.065f,0.083f,0.108f,0.99f});
     ImGui::PushStyleColor(ImGuiCol_ChildBg,{0.042f,0.054f,0.073f,1.f});
     if (font) ImGui::PushFont(font);
-    if (ImGui::Begin("AI Assistant",&open,ImGuiWindowFlags_NoCollapse)) {
-        if (!session->busy()) {
-            if (ImGui::Button(showSettings ? "Hide settings" : "Settings")) showSettings = !showSettings;
-            ImGui::SameLine();
-        }
-        ImGui::TextColored(blue,"%s   /   %s",names[provider],model[provider][0] ? model[provider] : "Default");
-        if (showSettings && !session->busy()) settings();
-        if (!session->status.empty()) {
-            ImGui::PushTextWrapPos(0.f);
-            ImGui::TextColored(session->busy() ? amber : blue,"%s",session->status.c_str());
-            ImGui::PopTextWrapPos();
-        }
-        chat();
+    bool approvalDrawn=false;
+    if (tasksOpen) drawTasks(tasksOpen,*session,*editorApi,toolMode!=1,[&] {
         actions();
+        approvalDrawn=true;
+    });
+    if (open) {
+        ImGui::SetNextWindowPos({std::max(12.f,screen.x - 466),128},ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize({448,std::clamp(screen.y - 156,475.f,660.f)},ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSizeConstraints({360,360},{2000,2000});
+        if (ImGui::Begin("AI Assistant",&open,ImGuiWindowFlags_NoCollapse)) {
+            if (!session->busy()) {
+                if (ImGui::Button(showSettings ? "Hide settings" : "Settings")) showSettings = !showSettings;
+                ImGui::SameLine();
+            }
+            ImGui::TextColored(blue,"%s   /   %s",names[provider],model[provider][0] ? model[provider] : "Default");
+            if (showSettings && !session->busy()) settings();
+            if (!session->status.empty()) {
+                ImGui::PushTextWrapPos(0.f);
+                ImGui::TextColored(session->busy() ? amber : blue,"%s",session->status.c_str());
+                ImGui::PopTextWrapPos();
+            }
+            chat();
+            if (approvalDrawn && session->needsApproval()) ImGui::TextColored(amber,"Review this request in Tasks.");
+            else actions();
+        }
+        ImGui::End();
     }
-    ImGui::End();
     if (font) ImGui::PopFont();
     ImGui::PopStyleColor(2);
     ImGui::PopStyleVar(4);
-    if (!open) session->disconnect();
+    if (!open && !tasksOpen) session->disconnect();
 }
 
 void poll() {
     // Skip the approval frame. Capture only after a full frame without this panel.
     if (!(drawn && session->hideForCapture())) {
         auto count = session->models.size();
+        int lastTask=session->tasks().empty() ? 0 : session->tasks().front().id;
         session->poll();
+        if (!session->tasks().empty() && lastTask!=session->tasks().front().id) tasksOpen=true;
         if (count == 0 && !session->models.empty() && !model[provider][0])
             std::snprintf(model[provider],sizeof(model[provider]),"%s",session->models.front().c_str());
     }
@@ -330,6 +349,8 @@ void poll() {
 }
 void shutdown() {
     if (session) session->disconnect();
+    releaseTaskImages();
+    editorApi=nullptr;
     session.reset();
     for (int i = 0; i < 3; ++i) clearKey(i);
 }
