@@ -3,16 +3,16 @@ import json
 import re
 
 from providers import ProviderError
-from visual_selection import object_task
+from visual_selection import REVIEW, object_task
 
 
 # Groups describe capabilities, never grant permissions. Intersect them with
 # the running editor's names (some builds omit GaussianSelector, for example).
 GROUPS = {
-    "workflows": "editor_transaction job_start job_state job_list job_cancel",
+    "workflows": "editor_transaction transaction_finish job_start job_state job_list job_cancel",
     "projects": "scene_import scene_import_gltf scene_open scene_save scene_export",
     "layers": "layer_set layer_create layer_delete layer_rename layer_duplicate layer_merge layer_lock history_step",
-    "selection": "selection_state select_rectangle select_brush select_sphere select_box depth_pick",
+    "selection": "selection_state selection_inspect select_rectangle select_brush select_sphere select_box depth_pick",
     "edit_selection": "selection_clear selection_invert selection_restore selection_transform selection_duplicate selection_delete selection_keep",
     "color_alignment": "paint_color color_correction align_three_points",
     "gaussian_selector": "selector_preview selector_state selector_finish",
@@ -27,6 +27,7 @@ GROUPS = {
 # Shortcuts keep common requests at zero discovery round trips. The model can
 # still discover any other registered action, including future additions.
 HINTS = (
+    (r"(?:提交|确认|取消|回滚|放弃).{0,6}事务|(?:accept|discard|finish) (?:the )?(?:provisional )?transaction", "transaction_finish"),
     (r"事务|批量编辑|一次撤销|transaction|batch edit", "editor_transaction"),
     (r"停止任务|取消任务|cancel (?:the )?job", "job_cancel job_state"),
     (r"后台任务|启动任务|异步|start (?:a )?job|async", "job_start job_state"),
@@ -61,6 +62,7 @@ HINTS = (
     (r"框选|矩形|rectangle", "select_rectangle select_box selection_state"),
     (r"笔刷|刷选|brush", "select_brush selection_state"),
     (r"球选|球形|sphere", "select_sphere selection_state"),
+    (r"选区投影|选区掩码|选区签名|selection (?:mask|projection|signature)", "selection_inspect"),
     (r"选区|选中.*高斯|selection", "selection_state"),
     (r"反选|invert", "selection_invert"),
     (r"清空选|取消选择|clear selection", "selection_clear"),
@@ -101,7 +103,7 @@ def hints(text):
         yield "selector_finish"
         if task == "isolate":
             yield "selection_keep"
-            yield "depth_pick"
+            yield "selection_inspect"
             return
     for pattern, names in HINTS:
         if re.search(pattern, text):
@@ -116,6 +118,29 @@ class ToolRouter:
         self.discovered = set()
         self.groups = {}
         self.cache = {}
+        self.review = False
+
+    def add_review(self, tools):
+        required = {"editor_state", "camera_set", "viewport_capture", "selection_inspect", "selection_keep"}
+        if not required <= self.available or REVIEW in self.available:
+            return
+        # Disclose every native operation to the panel, even if its schema is
+        # kept out of the model's initial set. Every capture still needs consent.
+        self.definitions(sorted(required))
+        keep = self.cache["selection_keep"]
+        schema = keep["inputSchema"]
+        properties = dict(schema.get("properties", {}), reviewToken={
+            "type": "string", "description": "Single-use token from review_selection_views for these two images."})
+        required_args = list(dict.fromkeys([*schema.get("required", []), "expectedSignature", "reviewToken"]))
+        properties.setdefault("expectedSignature", {"type": "string"})
+        reviewed = dict(keep, inputSchema=dict(schema, properties=properties, required=required_args))
+        self.cache["selection_keep"] = reviewed
+        tools[:] = [reviewed if t["name"] == "selection_keep" else t for t in tools]
+        tools.append(helper(REVIEW, "Review the applied foreground in two viewport images before removing "
+                            "surroundings. This temporarily rotates and restores the orbit camera. "
+                            "Inspect both returned images before using selection_keep.",
+                            {"id": {"type": "integer", "minimum": 0}}))
+        self.review = True
 
     def definitions(self, names):
         missing = [name for name in names if name not in self.cache]
@@ -164,6 +189,8 @@ class ToolRouter:
     def call(self, name, args, execute):
         if not isinstance(name, str) or not isinstance(args, dict):
             raise ProviderError("Invalid tool call.")
+        if self.review and name == REVIEW:
+            return execute(name, args)
         if name == FIND and self.groups:
             group = args.get("group")
             if not isinstance(group, str) or group not in self.groups or set(args) != {"group"}:

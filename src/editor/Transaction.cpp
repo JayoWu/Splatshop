@@ -2,12 +2,18 @@
 #include "editor/Transaction.h"
 #include "mcp/EditorAccess.h"
 #include <algorithm>
+#include <atomic>
+#include <climits>
 #include <stdexcept>
 
 namespace splat_editor {
 namespace {
 struct GroupAction final : Action {
     std::vector<std::shared_ptr<Action>> steps;
+    // Only provisional actions hold the displaced redo branch. A later edit
+    // must never be undone by a delayed inspection or another client's reply.
+    std::vector<std::shared_ptr<Action>> previousRedo;
+    int reviewId=0;
 
     void undo() override {
         for (auto it=steps.rbegin(); it!=steps.rend(); ++it) (*it)->undo();
@@ -82,10 +88,23 @@ Json runTransaction(SplatEditor& editor, const EditorApi& api, const Json& args)
     const auto& commands=args.at("commands");
     preflight(api,commands);
     splat_mcp::requireEditableScene(editor);
+    if (args.contains("expectedSelection")) {
+        const auto& expected=args.at("expectedSelection");
+        const auto actual=api.invoke("selection_inspect",{{"id",expected.at("id")}});
+        if (actual.at("signature")!=expected.at("signature"))
+            throw std::runtime_error("Selection changed before transaction. Inspect again.");
+    }
     Json result={{"label",args.value("label","Transaction")},{"results",Json::array()},{"changed",false}};
     auto& results=result.at("results");
     auto group=std::make_shared<GroupAction>();
     group->steps.reserve(commands.size());
+    if (args.value("review",false)) {
+        static std::atomic<uint64_t> nextReview{1};
+        auto id=nextReview.fetch_add(1);
+        if (id>INT_MAX) throw std::runtime_error("Review IDs exhausted.");
+        group->reviewId=static_cast<int>(id);
+        group->previousRedo.assign(editor.history.end()+editor.history_offset,editor.history.end());
+    }
     // Allocate the commit slot before making any scene changes.
     if (editor.history.size()==editor.history.capacity())
         editor.history.reserve(2*editor.history.size()+1);
@@ -104,7 +123,28 @@ Json runTransaction(SplatEditor& editor, const EditorApi& api, const Json& args)
     if (!group->steps.empty()) {
         editor.addAction(group);
         result["changed"]=true;
+        if (group->reviewId) result["reviewId"]=group->reviewId;
     }
     return result;
+}
+
+Json finishReview(SplatEditor& editor, const Json& args) {
+    splat_mcp::requireEditableScene(editor);
+    auto action=(editor.history_offset==0 && !editor.history.empty())
+        ? std::dynamic_pointer_cast<GroupAction>(editor.history.back()) : nullptr;
+    if (!action || !action->reviewId || action->reviewId!=args.at("reviewId").get<int>())
+        throw std::runtime_error("The review is no longer the latest edit. No history was changed.");
+    bool accept=args.at("action")=="accept";
+    if (!accept) {
+        auto& history=editor.history;
+        history.reserve(history.size()+action->previousRedo.size());
+        action->undo();
+        history.pop_back();
+        history.insert(history.end(),action->previousRedo.begin(),action->previousRedo.end());
+        editor.history_offset=-static_cast<int>(action->previousRedo.size());
+    }
+    action->reviewId=0;
+    action->previousRedo.clear();
+    return {{"accepted",accept},{"reviewId",args.at("reviewId")}};
 }
 } // namespace splat_editor

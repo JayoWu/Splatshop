@@ -31,9 +31,11 @@ public:
 
 private:
     void dispatch();
+    bool restoreOrbit();
     void finish(std::string message, bool error = false);
     const splat_editor::EditorApi& api;
     Json catalog = Json::object(), names = Json::array(), pending;
+    Json savedOrbit;
     std::set<std::string> disclosed;
     bool chatOnly = false;
     bool active = false, approved = false;

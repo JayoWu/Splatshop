@@ -11,7 +11,7 @@ from codex_client import Codex
 from providers import ApiProvider, ProviderError, endpoint, MAX_TOOL_CALLS
 from worker import Session, chat
 from tool_router import ToolRouter, FIND, CALL, GROUPS, MAX_DIRECT
-from visual_selection import VisualSelection, object_task
+from visual_selection import REVIEW, VisualSelection, object_task
 
 TOOLS = [{"name": "editor_state", "description": "Read scene", "inputSchema": {"type": "object"}}]
 
@@ -154,6 +154,7 @@ class RouterTests(unittest.TestCase):
                 self.assertTrue(expected | {"editor_state", FIND, CALL} <= names)
                 self.assertLessEqual(len(router.direct), MAX_DIRECT)
                 self.assertNotIn("layer_delete", names)
+        self.assertIn("transaction_finish", self.route("回滚临时事务")[1])
         self.assertIn("tsog_playback", self.route("再往后两秒", previous="播放 TSOG")[1])
         self.assertNotIn("tsog_playback", self.route("相机拉近", previous="播放 TSOG")[1])
         self.assertEqual(self.route("你好")[1], {"editor_state", FIND, CALL})
@@ -162,10 +163,10 @@ class RouterTests(unittest.TestCase):
     def test_grounded_object_routes(self):
         vision = {"editor_state", "viewport_capture", "selector_state", "selector_preview",
                   "selector_finish", "selection_state"}
-        for text in ("选中这个车，把周围环境删掉", "只保留画面里的卡车", "移除背景", "把背景去掉",
+        for text in ("选中这个车，把周围环境删掉", "只保留画面里的卡车", "仅保留车辆", "移除背景", "把背景去掉",
                      "Select the truck and remove everything else.", "Isolate this chair"):
             with self.subTest(text=text):
-                self.assertEqual(self.route(text)[0].direct, vision | {"selection_keep", "depth_pick"})
+                self.assertEqual(self.route(text)[0].direct, vision | {"selection_keep", "selection_inspect"})
                 self.assertEqual(self.route(text, "chat")[1], set())
         for text in ("选中这辆车", "Select the blue truck", "Preview a selection of the main visible object"):
             self.assertTrue(vision <= self.route(text)[0].direct)
@@ -176,12 +177,38 @@ class RouterTests(unittest.TestCase):
             self.assertIsNone(object_task(text))
             self.assertNotIn("viewport_capture", self.route(text)[1])
         self.assertIn("viewport_capture", self.route("场景里有什么？")[1])
+        self.assertIn("selection_inspect", self.route("查看选区投影")[1])
         self.assertNotIn("selection_transform", self.route("remove layer 3")[1])
         for name in GROUPS["gaussian_selector"].split():
             del self.catalog[name]
         names = self.route("选中这个车，把周围环境删掉")[1]
         self.assertIn("viewport_capture", names)
         self.assertFalse(names & {"selector_preview", "selection_delete", "layer_delete"})
+
+    @patch("worker.emit")
+    def test_review_disclosure_and_modes(self, _emit):
+        client = MagicMock()
+        for prompt, mode, supported, expected in [
+                ("只保留车辆", "auto", True, True), ("只保留车辆", "all", True, True),
+                ("只保留车辆", "chat", True, False), ("只保留车辆", "auto", False, False),
+                ("选中车", "all", True, False), ("选中车，只预览", "auto", True, False)]:
+            with self.subTest(prompt=prompt, mode=mode, supported=supported):
+                req = {"toolMode": mode, "tools": list(self.catalog.values()), "cameraReview": supported,
+                       "messages": [{"role": "user", "content": prompt}]}
+                chat(client, req)
+                tools = {t["name"]: t for t in client.chat.call_args.args[2]}
+                self.assertEqual(REVIEW in tools, expected)
+                if expected:
+                    required = tools["selection_keep"]["inputSchema"]["required"]
+                    self.assertTrue({"expectedSignature", "reviewToken"} <= set(required))
+        self.assertNotIn("required", self.catalog["selection_keep"]["inputSchema"])
+        router, _ = self.route("只保留车辆")
+        router.add_review([])
+        self.assertIn("camera_set", router.cache)
+        del self.catalog["camera_set"]
+        router, _ = self.route("只保留车辆")
+        router.add_review([])
+        self.assertFalse(router.review)
 
     def test_workflow_payloads_require_loaded_schemas(self):
         router, names = self.route("批量编辑，查看任务进度")
@@ -292,26 +319,135 @@ class VisualSelectionTests(unittest.TestCase):
         self.blocked("selector_finish", action="replace")
         self.send("selector_finish", {"action": "cancel"})
 
-    def test_only_keep_reviewed_foreground_on_matching_layer(self):
+    def apply_foreground(self):
         self.send("viewport_capture", image=True)
         self.send("selector_preview")
         self.send("selector_state", data=self.ready)
         self.send("viewport_capture", image=True)
         self.send("selector_finish", {"action": "replace"}, {"applied": True})
         self.execute.assert_called_with("selector_finish", {"action": "replace", "expectedRequest": 17})
+
+    def test_counts_alone_never_authorize_removal(self):
+        self.apply_foreground()
         self.blocked("selection_keep", **self.keep)
         self.send("selection_state", {"id": 5}, {"selected": 23, "live": 150})
         self.blocked("selection_keep", **self.keep)
         self.send("selection_state", {"id": 5}, {"selected": 20, "live": 150})
         self.blocked("selection_keep", **dict(self.keep, id=6))
         self.blocked("selection_keep", **dict(self.keep, expectedLive=145))
-        self.send("selection_keep", self.keep)
         self.blocked("selection_keep", **self.keep)
+        self.blocked(REVIEW, id=5)
+
+    def fake_editor(self, name, args, **flags):
+        camera = dict(target=[0, 0, 0], radius=4, pitch=0, fovY=47, yaw=self.yaw)
+        if name == "editor_state":
+            item = dict(id=5, kind="3dgs", selected=True, visible=True, locked=False)
+            state = dict(camera=camera, scene={"layers": [item]})
+        elif name == "selection_inspect":
+            self.assertEqual(args, {"id": 5})
+            state = dict(camera=camera, id=5, selected=20, live=150, signature=self.signature,
+                         projected=0 if self.fault == "empty" and self.yaw else 19,
+                         coverage=.18, rect=[.1, .4, .7, .8])
+        elif name == "camera_set":
+            if flags.get("restoreCamera"):
+                self.assertEqual(args, {})
+                self.yaw = 0 if self.fault != "restore" else self.yaw
+            else:
+                self.assertEqual(flags, {"temporaryCamera": True})
+                self.assertEqual(set(args), {"yaw"})
+                self.yaw = args["yaw"] if self.fault != "stationary" else 0
+            state = dict(camera, yaw=self.yaw)
+        elif name == "viewport_capture":
+            self.assertEqual(args, {"maxSide": 1000})
+            if self.yaw:
+                if isinstance(self.fault, Exception):
+                    raise self.fault
+                if self.fault == "missing":
+                    return {"content": []}
+                if self.fault == "error":
+                    return {"isError": True, "content": []}
+                if self.fault == "stale":
+                    self.signature = "mask-b"
+            data = "eHl6" if self.yaw and self.fault != "duplicate" else "YWJj"
+            return {"content": [{"type": "image", "mimeType": "image/jpeg", "data": data}]}
+        else:
+            self.fail("Unapproved operation " + name)
+        return {"content": [{"type": "text", "text": json.dumps(state)}]}
+
+    def prepare_review(self, fault=None):
+        self.yaw, self.fault, self.signature = 0, fault, "mask-a"
+        self.editor = MagicMock(side_effect=self.fake_editor)
+        self.call = VisualSelection(self.execute, "isolate", self.editor)
+        self.apply_foreground()
+
+    def review(self):
+        result = self.call(REVIEW, {"id": 5})
+        self.assertFalse(result.get("isError"), result)
+        text, first, second = result["content"]
+        self.assertEqual([first["data"], second["data"]], ["YWJj", "eHl6"])
+        report = json.loads(text["text"])
+        self.assertAlmostEqual(report["views"][1]["yaw"], 2.0943951)
+        self.assertEqual(self.yaw, 0)
+        return report["keep"]
+
+    def test_review_restores_camera_then_verifies_single_use_keep(self):
+        self.prepare_review()
+        self.blocked(REVIEW, id=6)
+        self.blocked(REVIEW, id=5, yaw=2)
+        keep = self.review()
+        native = dict(self.keep, expectedSignature="mask-a")
+        self.blocked("selection_keep", **native)
+        self.blocked("selection_keep", **dict(keep, reviewToken="guessed"))
+        self.blocked("selection_keep", **dict(keep, expectedLive=149))
+        self.blocked("selection_keep", **dict(keep, id=6))
+        self.send("selection_keep", keep)
+        self.execute.assert_called_with("selection_keep", native)
+        self.blocked("selection_keep", **keep)
+
+    def test_stale_mask_before_or_after_review_blocks_keep(self):
+        self.prepare_review()
+        self.signature = "mask-b"
+        self.blocked(REVIEW, id=5)
+        self.prepare_review()
+        keep = self.review()
+        self.signature = "mask-b"
+        self.blocked("selection_keep", **keep)
+        self.prepare_review()
+        keep = self.review()
+        self.yaw = .2
+        self.blocked("selection_keep", **keep)
+
+    def test_incomplete_review_cannot_keep(self):
+        for fault in ("duplicate", "missing", "error", "stale", "empty", "stationary", "restore",
+                      ProviderError("Request declined"), TimeoutError()):
+            with self.subTest(fault=fault):
+                self.prepare_review(fault)
+                if isinstance(fault, Exception):
+                    with self.assertRaises(type(fault)):
+                        self.call(REVIEW, {"id": 5})
+                else:
+                    self.blocked(REVIEW, id=5)
+                self.editor.assert_any_call("camera_set", {}, restoreCamera=True)
+                if fault != "restore":
+                    self.assertEqual(self.yaw, 0)
+                self.blocked("selection_keep", **dict(self.keep, expectedSignature="mask-a"))
+
+    def test_indirect_keep_requires_the_same_review(self):
+        self.prepare_review()
+        router = ToolRouter(["selection_keep"], None)
+        router.groups = {"edit_selection": ["selection_keep"]}
+        router.discovered.add("selection_keep")
+        call = {"name": "selection_keep", "arguments": self.keep}
+        self.assertTrue(router.call(CALL, call, self.call)["isError"])
+        call["arguments"] = self.review()
+        self.execute.return_value = {"content": []}
+        self.assertEqual(router.call(CALL, call, self.call), {"content": []})
+        self.execute.assert_called_with("selection_keep", dict(self.keep, expectedSignature="mask-a"))
 
     def test_discovery_cannot_bypass_background_guard(self):
         self.blocked("editor_transaction", commands=[{"name": "selection_keep", "arguments": self.keep}])
         self.assertTrue(self.call("job_start", {"name":"selector_preview","arguments":{}})["isError"])
-        for name in ("selection_delete", "selection_invert", "layer_delete"):
+        for name in ("selection_delete", "selection_invert", "layer_delete", "transaction_finish"):
             router = ToolRouter([name], None)
             router.groups = {"other": [name]}
             router.discovered.add(name)

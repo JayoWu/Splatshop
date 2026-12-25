@@ -84,6 +84,31 @@ class Fixture(BaseHTTPRequestHandler):
                 assert len(body["tools"]) == 11
             self.send({"choices": [{"message": {"role": "assistant", "content": "mode ok"}}]})
             return
+        if prompt.startswith("选中这个车，把周围环境删掉"):
+            assert "review_selection_views" in {t["function"]["name"] for t in body["tools"]}
+            calls = [
+                ("editor_state", {}), ("viewport_capture", {}), ("selector_preview", {}),
+                ("selector_state", {}), ("viewport_capture", {}),
+                ("selector_finish", {"action": "replace"}), ("review_selection_views", {"id": 5}),
+                ("selection_keep", {"id": 5, "expectedSelected": 20, "expectedLive": 150,
+                                    "expectedSignature": "mask-a"})]
+            results = [m for m in body["messages"] if m["role"] == "tool"]
+            if len(results) >= 7:
+                assert "拒绝" not in prompt
+                urls = [part["image_url"]["url"] for m in body["messages"] if isinstance(m.get("content"), list)
+                        for part in m["content"] if part["type"] == "image_url"]
+                assert urls[-2:] == ["data:image/jpeg;base64,YWJj", "data:image/jpeg;base64,eHl6"]
+                report = json.loads(results[6]["content"])
+                assert report["keep"]["expectedSignature"] == "mask-a"
+                calls[7][1]["reviewToken"] = report["keep"]["reviewToken"]
+            if len(results) == len(calls):
+                msg = {"role": "assistant", "content": "vision ok"}
+            else:
+                name, args = calls[len(results)]
+                msg = {"role": "assistant", "content": None, "tool_calls": [{"id": f"call_{len(results)}",
+                       "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}
+            self.send({"choices": [{"message": msg}]})
+            return
         if prompt == "batch":
             if body["messages"][-1]["role"] == "tool":
                 assert json.loads(body["messages"][-1]["content"]) == {"changed": True}

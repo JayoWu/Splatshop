@@ -45,16 +45,23 @@ class Session:
     def __init__(self, names):
         self.names = set(names)
         self.count = 0
+        self.sequence = 0
 
     def call(self, name, args):
         if self.count >= MAX_TOOL_CALLS:
             raise ProviderError("Tool limit reached. Check the scene before continuing.")
+        self.count += 1
+        return self.dispatch(name, args)
+
+    def dispatch(self, name, args, **flags):
+        # The bounded two-view helper has a fixed sequence of native operations.
+        # Keep its IPC ids unique without exhausting the model's tool budget.
         if name not in self.names or not isinstance(args, dict):
             raise ProviderError("The model requested an unavailable tool or invalid arguments.")
-        self.count += 1
-        emit("tool", name=name, arguments=args, id=self.count)
+        self.sequence += 1
+        emit("tool", name=name, arguments=args, id=self.sequence, **flags)
         reply = receive()
-        if reply.get("id") != self.count:
+        if reply.get("id") != self.sequence:
             raise ProviderError("Tool response did not match the request.")
         if reply.get("denied"):
             raise ProviderError("Request declined. No further tools were run.")
@@ -81,7 +88,9 @@ def chat(provider, request):
     task = object_task(messages[-1]["content"]) if tools else None
     if task:
         instructions += "\n" + GUIDE
-        execute = VisualSelection(session.call, task)
+        if task == "isolate" and request.get("cameraReview") is True:
+            router.add_review(tools)
+        execute = VisualSelection(session.call, task, session.dispatch if router.review else None)
     if router.groups:
         instructions += ("\nUse direct tools first. For missing capabilities, use find_editor_tools "
                          "on the relevant group this turn, then call_editor_tool with the returned name and arguments. "

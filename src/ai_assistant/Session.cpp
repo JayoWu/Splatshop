@@ -18,6 +18,7 @@ void Session::start(Json request) {
         // The local worker asks for schemas by name. Only those schemas can
         // reach the model, and only described calls may reach the editor.
         request["toolNames"] = chatOnly ? Json::array() : names;
+        request["cameraReview"] = !chatOnly;
         auto& history = request["messages"] = Json::array();
         // Replay only complete pairs. A rejected or stopped request must not be
         // interpreted as another outstanding instruction on the next turn.
@@ -41,7 +42,22 @@ void Session::start(Json request) {
     runner.start(std::move(request));
 }
 
+// The host owns this checkpoint. Stopping the Python process must never
+// strand the user at an inspection angle.
+bool Session::restoreOrbit() {
+    if (savedOrbit.is_null()) return true;
+    try {
+        api.invoke("camera_set",savedOrbit);
+        savedOrbit=nullptr;
+        return true;
+    } catch (...) { return false; }
+}
+
 void Session::finish(std::string message, bool error) {
+    if (!restoreOrbit()) {
+        message="Could not restore the original camera. Check the viewport.";
+        error=true;
+    }
     if (!streaming.empty()) {
         transcript.push_back({"partial",std::move(streaming)});
         streaming.clear();
@@ -85,7 +101,14 @@ void Session::decide(bool allow) {
 void Session::dispatch() {
     auto name = pending.at("name").get<std::string>();
     auto id = pending.at("id");
-    auto result = splat_mcp::toolResult(api,name,pending.at("arguments"),false);
+    const bool restore=pending.value("restoreCamera",false);
+    if (pending.value("temporaryCamera",false)) {
+        auto camera=api.invoke("editor_state").at("camera");
+        savedOrbit={{"target",camera.at("target")},{"radius",camera.at("radius")},
+                    {"yaw",camera.at("yaw")},{"pitch",camera.at("pitch")}};
+    }
+    auto result = splat_mcp::toolResult(api,name,restore?savedOrbit:pending.at("arguments"),false);
+    if (restore && !result.value("isError",false)) savedOrbit=nullptr;
     bool failed = result.value("isError",false);
     transcript.push_back({"tool", name + (failed ? "  /  failed" : "  /  done")});
     runner.respond({{"id",id},{"result",std::move(result)}});
@@ -130,9 +153,22 @@ void Session::poll() {
                 if (name=="job_start") check(args);
                 else for (const auto& op:args.at("commands")) check(op);
             }
+            const bool temporary=event->value("temporaryCamera",false);
+            const bool restore=event->value("restoreCamera",false);
+            if (temporary || restore) {
+                const auto& args=event->at("arguments");
+                if (name!="camera_set" || !disclosed.contains("editor_state") || temporary==restore
+                    || (temporary && (!savedOrbit.is_null() || args.size()!=1 || !args.contains("yaw")))
+                    || (restore && (savedOrbit.is_null() || !args.is_object() || !args.empty())))
+                    throw std::invalid_argument("Invalid camera review request");
+                api.validate(name,args);
+            }
             const auto& tool = catalog.at(name);
+            // While inspecting, allow observations and the exact saved orbit only.
+            if (!savedOrbit.is_null() && !restore && !tool.at("annotations").value("readOnlyHint",false))
+                throw std::invalid_argument("Restore the inspection camera before editing");
             pending = std::move(*event);
-            if (tool.at("annotations").value("readOnlyHint",false) && !isImageCapture(tool.at("name")))
+            if (restore || (tool.at("annotations").value("readOnlyHint",false) && !isImageCapture(tool.at("name"))))
                 dispatch();
             else
                 status = "Waiting for your approval";

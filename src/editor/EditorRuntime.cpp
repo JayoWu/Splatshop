@@ -20,11 +20,24 @@ EditorRuntime::EditorRuntime(SplatEditor* editor) {
     };
     operations.tool("editor_transaction",
         "Apply 1-32 synchronous undoable commands in order as one history entry. "
-        "Use exact tool arguments. layer_set supports transforms only. No files, captures or jobs.",
-        object({{"label",{{"type","string"}}},{"commands",arrayOf(command(transactionCommands()),1,32)}},{"commands"}),
+        "Use exact tool arguments. layer_set supports transforms only. No files, captures or jobs. "
+        "Optional expectedSelection checks a layer signature. review=true makes an immediately visible, "
+        "undoable edit. Finish a changed review with transaction_finish.",
+        object({{"label",{{"type","string"}}},{"commands",arrayOf(command(transactionCommands()),1,32)},
+                {"review",splat_mcp::boolean()},
+                {"expectedSelection",object({{"id",integer(0,INT_MAX)},{"signature",{{"type","string"}}}},{"id","signature"})}},
+               {"commands"}),
         [this,editor](const Json& p){
             if (!editor) throw std::logic_error("Editor unavailable.");
             return runTransaction(*editor,operations,p);
+        },false,true);
+
+    operations.tool("transaction_finish","Accept or discard the latest provisional transaction by reviewId. "
+        "Discard restores the prior redo branch. Later edits prevent automatic rollback.",
+        object({{"reviewId",integer(1,INT_MAX)},{"action",splat_mcp::oneOf({"accept","discard"})}},{"reviewId","action"}),
+        [editor](const Json& p) {
+            if (!editor) throw std::logic_error("Editor unavailable.");
+            return finishReview(*editor,p);
         },false,true);
 
     std::vector<std::string> asynchronous={"mesh_proxy_build"};

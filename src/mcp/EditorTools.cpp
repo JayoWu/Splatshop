@@ -215,7 +215,12 @@ void registerEditorTools(EditorApi& r,SplatEditor* e) {
                 c.focus(bounds.min,bounds.max);
                 c.radius=std::max(0.1,c.radius);
             }
-            if (p.contains("target")) c.target=readVec(p.at("target"));
+            // OrbitControls stores a double-precision target. Rounding it through
+            // vec3 on restoration changes a panned camera between review frames.
+            if (p.contains("target")) {
+                const auto& t=p.at("target");
+                c.target=glm::dvec3(t.at(0).get<double>(),t.at(1).get<double>(),t.at(2).get<double>());
+            }
             c.radius=p.value("radius",c.radius);
             c.yaw=p.value("yaw",c.yaw);
             c.pitch=p.value("pitch",c.pitch);

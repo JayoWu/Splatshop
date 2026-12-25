@@ -183,14 +183,14 @@ def run(client, truck):
     print("Seven edits, one undo. Camera restored. Final live count", restored["live"], flush=True)
 
 
-def main():
+def main(workflow=run, output=OUT):
     parser = argparse.ArgumentParser()
     parser.add_argument("truck", type=Path, help="Original Tanks and Temples Truck iteration_30000 PLY")
     args = parser.parse_args()
     path = args.truck.resolve(strict=True)
     default = ROOT / ("build/Release/SplatEditor.exe" if os.name == "nt" else "build/SplatEditor")
     exe = Path(os.getenv("SPLATSHOP_EXECUTABLE", default)).resolve(strict=True)
-    OUT.mkdir(parents=True, exist_ok=True)
+    output.mkdir(parents=True, exist_ok=True)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -198,7 +198,7 @@ def main():
     env = dict(os.environ, SPLATSHOP_MCP_TOKEN=token, SPLATSHOP_MCP_PORT=str(port),
                SPLATSHOP_MCP_ASSET_ROOT=str(path.parent))
     env.pop("SPLATSHOP_MCP_OUTPUT_ROOT", None)
-    with (OUT / "editor.log").open("w") as log:
+    with (output / "editor.log").open("w") as log:
         process = subprocess.Popen([str(exe), "--mcp"], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
         try:
             end = time.monotonic() + 120
@@ -210,7 +210,7 @@ def main():
                 time.sleep(.1)
             else:
                 raise RuntimeError(f"Editor unavailable. See {log.name}")
-            run(Editor(port=port, token=token), path)
+            workflow(Editor(port=port, token=token), path)
         finally:
             if process.poll() is None:
                 process.terminate()

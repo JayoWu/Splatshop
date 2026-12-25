@@ -12,6 +12,8 @@ Windows 版可从顶部 **AI Assistant** 打开独立助手，选择 Codex 登�
 
 **Python SDK** 可用 Python 3.10 及以上版本连接当前编辑器，无需第三方运行时依赖。脚本可将多条编辑操作合为一次撤销，查询或取消 GaussianSelector 和 Mesh Proxy 后台任务。[SDK 用法和 Truck 实测脚本](docs/editor/usage.md)
 
+**多视角检查**支持内置助手在去背景前查看两张不同角度的图像。Python Skill 可在本机利用三视角深度估计居中主体，复核保留结果并撤回未通过验收的修改。[多视角操作与适用范围](docs/editor/vision.md)
+
 ## 编译与启动
 
 ### Windows

@@ -245,14 +245,22 @@ class Editor:
         return self.call("history_step", action="redo")
 
     @contextmanager
-    def transaction(self, label: str = "Edit") -> Iterator[Transaction]:
+    def transaction(self, label: str = "Edit", *, review: bool = False,
+                    expected_selection: Object | None = None) -> Iterator[Transaction]:
         """Batch tx.call() operations into one undo step on normal exit.
 
         Nested transactions and direct calls on this client are blocked inside the
         block. A Python exception discards the buffer without sending a request.
+        Review edits are visible immediately. Finish a changed review by its ID
+        to accept or discard it while it is still the latest history entry.
         """
         if self._deferred:
             raise EditorError("Nested transactions are unsupported.")
+        options: Object = {}
+        if review:
+            options["review"] = True
+        if expected_selection is not None:
+            options["expectedSelection"] = {k: expected_selection[k] for k in ("id", "signature")}
         tx = Transaction()
         self._deferred = True
         try:
@@ -261,9 +269,15 @@ class Editor:
             self._deferred = False
             tx._closed = True
         if tx._commands:
-            tx.result = self.call("editor_transaction", label=label, commands=tx._commands)
+            tx.result = self.call("editor_transaction", label=label, commands=tx._commands, **options)
         else:
             tx.result = {"label": label, "changed": False, "results": []}
+
+    def finish_review(self, review_id: int, *, accept: bool) -> Object:
+        """Finish only this provisional edit. A stale ID never undoes a later edit."""
+        if type(accept) is not bool:
+            raise ValueError("accept must be True or False.")
+        return self.call("transaction_finish", reviewId=review_id, action="accept" if accept else "discard")
 
     def start_job(self, name: Literal["selector_preview", "mesh_proxy_build"], /, **args: Any) -> Job:
         """Submit one background operation to the running editor."""

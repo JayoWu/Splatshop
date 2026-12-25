@@ -26,7 +26,7 @@ if(SPLATSHOP_ENABLE_MCP)
     target_sources(${TARGET_NAME} PRIVATE src/mcp/EditorHost.cpp src/mcp/EditorTools.cpp
         src/mcp/ProxyTools.cpp src/mcp/SelectorTools.cpp
         src/mcp/EditTools.cpp src/mcp/ProjectTools.cpp src/mcp/DepthPick.cpp
-        src/mcp/SelectionTools.cpp src/mcp/CameraTools.cpp
+        src/mcp/SelectionTools.cpp src/mcp/SelectionEvidence.cpp src/mcp/CameraTools.cpp
         src/mcp/HybridTools.cpp src/mcp/RenderTools.cpp)
     target_link_libraries(${TARGET_NAME} splatshop_mcp)
     target_compile_definitions(${TARGET_NAME} PRIVATE SPLATSHOP_ENABLE_MCP=1)
@@ -41,6 +41,11 @@ if(SPLATSHOP_BUILD_MCP_TESTS)
         add_test(NAME editor_python_sdk COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor/test_sdk.py")
         set_tests_properties(editor_python_sdk PROPERTIES TIMEOUT 40)
+        foreach(_case vision agent depth)
+            add_test(NAME editor_${_case} COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor/test_${_case}.py")
+            set_tests_properties(editor_${_case} PROPERTIES TIMEOUT 40)
+        endforeach()
     endif()
     add_executable(mcp_tests tests/mcp/protocol_tests.cpp)
     target_include_directories(mcp_tests PRIVATE "${_http_dir}")

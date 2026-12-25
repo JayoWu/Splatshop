@@ -55,13 +55,16 @@ $ply = 'E:\CloudPointTest\data\models\truck\point_cloud\iteration_30000\point_cl
 
 ### 事务与后台任务
 
+- `selection_inspect` 接收 `{"id":27}`，返回指定图层的选中和存活数量、相机参数、投影数、64×36 网格、覆盖率和选区标识 `signature`。投影包含被遮挡的高斯中心。使用标准 3DGS 单视图，先结束活动工具。
+- `editor_transaction` 可选 `expectedSelection`（包含 `id` 和 `signature`）以及 `review:true`。有变化的试改会立即显示，返回 `reviewId`。将编号和 `action` 传给 `transaction_finish`，`accept` 保留，`discard` 回滚并恢复原重做分支。只允许处理最新的试改。[多视角检查和失败恢复](../editor/vision.md)
+
 - `editor_transaction` 接收 `{"label":"重命名并锁定","commands":[{"name":"layer_rename","arguments":{"id":27,"name":"Truck"}},{"name":"layer_lock","arguments":{"id":27,"locked":true}}]}`。请先用当前图层 ID 替换示例中的 27。每批 1–32 个可撤销操作，完整校验后在编辑器线程执行，成功后可一次撤销。
 - `job_start` 接收 `{"name":"mesh_proxy_build","arguments":{"source":"selection","resolution":64}}`，也支持 `selector_preview`。用 `job_list` 查看任务，向 `job_state` 或 `job_cancel` 传入返回的 `{"id":1}`，替换为实际任务编号。成功后需单独处理预览。
 - [Python SDK、事务白名单和任务状态](../editor/usage.md)
 
 ### 工程、图层与选区编辑
 
-启用 GaussianSelector 的版本共有 64 个工具和 5 个只读资源。内置 AI Assistant 与外部 MCP 客户端共用 Editor API。助手会在执行写操作前请求确认，事务会展示所有子操作并整批确认。外部 MCP 客户端获得配对令牌后可直接调用写操作，请只连接可信客户端。
+启用 GaussianSelector 的版本共有 66 个工具和 5 个只读资源。内置 AI Assistant 与外部 MCP 客户端共用 Editor API。助手会在执行写操作前请求确认，事务会展示所有子操作并整批确认。外部 MCP 客户端获得配对令牌后可直接调用写操作，请只连接可信客户端。
 
 默认不允许写文件。启动前将 `SPLATSHOP_MCP_OUTPUT_ROOT` 指向一个已存在的独立输出目录。模型导入仍使用 `SPLATSHOP_MCP_ASSET_ROOT`。以下示例在仓库根目录下启动。
 
@@ -97,7 +100,7 @@ $env:SPLATSHOP_MCP_OUTPUT_ROOT = (New-Item -ItemType Directory -Force -Path .\bu
 
 1. 用 `editor_state` 确认目标图层，调用 `viewport_capture` 查看场景。按视口图像给 `selector_preview` 提供目标矩形和前景、背景种子，每类最多 64 个点。等待 `selector_state` 返回 `ready=true`，截图检查绿色预览。`id` 是目标图层，`scoped` 是候选数量，`previewSelected` 是绿色预览的高斯数量。`degradedAppearance=true` 表示外观证据有限，可以补充有代表性的种子。每次提交预览都要提供完整种子。
 2. 用 `selector_finish` 的 `replace` 应用预览。建议把刚核对的 `request` 作为 `expectedRequest` 传入，预览编号变化时会拒绝应用。矩形范围外的旧选区可能保留。也可以用 `select_box` 等几何工具建立普通选区。检查选中范围，按需从其他角度复核。确认车轮等细节都在选区内，再调用 `selection_state` 查询目标图层。
-3. 将同一图层的 `selected` 和 `live` 分别传给 `selection_keep` 的 `expectedSelected` 和 `expectedLive`。空选、全选、计数不符、隐藏或锁定都会拒绝执行。计数无法区分数量相同的不同选区。如有其他编辑，先重新查看选区和计数。
+3. 从不同角度检查 `viewport_capture` 和 `selection_inspect`，核对 `id` 与 `signature` 一致。将 `selected`、`live` 和 `signature` 分别传给 `selection_keep` 的 `expectedSelected`、`expectedLive` 和 `expectedSignature`。空选、全选、计数不符、隐藏或锁定都会拒绝执行。旧客户端可省略标识，但单靠计数无法区分同数量的选区变化。
 4. 结果中的 `affected` 是本次软删除数量，`deleted` 包含此前软删除的高斯。再次截图检查，必要时调用 `history_step` 并传 `{"action":"undo"}`。操作不会覆盖源 PLY。
 
 ### P1 选择、绘制与三点配准

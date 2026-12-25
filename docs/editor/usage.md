@@ -2,6 +2,8 @@
 
 在同一个 Splatshop 实例中，内置 AI Assistant、外部 MCP 客户端和 Python 脚本共用 [Editor API](../../src/editor/EditorApi.h) 的参数校验和操作实现。脚本在独立的 Python 进程中运行。编辑器只接收已注册的操作，不执行传入的 Python 源码。
 
+[多视角检查与 Python Skill](vision.md) 介绍如何用三视角深度估计目标、预览选区并在验收失败时回滚。
+
 ## 连接现有场景
 
 1. 用默认开启 MCP 的构建打开模型。选择 **Dev → MCP / Agent control → Start local MCP**。也可以启动 `build\Release\SplatEditor.exe --mcp`。

@@ -36,7 +36,7 @@ Select one loaded, unlocked static Gaussian layer in standard single-view 3DGS. 
 
 Try “Select the truck and remove the background.” The assistant requests a viewport image, places foreground and background seeds, and requests another image to inspect the green GaussianSelector preview. Review each **Allow once** prompt. Check the wheels, ground and occluders before applying. A new preview replaces the seeds. A single view can miss hidden surfaces or include nearby scenery.
 
-For recognized isolation requests, the worker checks that the preview was shared and that the applied count matches the target layer before requesting **selection_keep**. This soft-deletes the other live Gaussians on that layer in one undo step. The original file is unchanged. A count check cannot detect every change to the selected rows. Avoid editing the layer during confirmation. If the result is uncertain, reject the change and inspect another angle.
+For recognized background removal requests, the assistant checks the preview and applied selection, then calls its private **review_selection_views** helper. Review the image requests and temporary camera move. It captures the current view and a second one 120° around the target, restores the camera and checks the selection signature. The model must receive both images before it can propose **selection_keep**. Rejecting a capture or stopping the operation restores the temporary camera and leaves earlier edits in place. The final approval soft-deletes the other live Gaussians on that layer in one undo step. Inspect details such as the ground and wheels. Two views can still miss mistakes.
 
 ## 中文指南
 
@@ -71,7 +71,8 @@ For recognized isolation requests, the worker checks that the preview was shared
 
 - 想先检查识别效果，可以输入“选中这辆卡车，只预览，先不要应用”。助手请求共享视口，按画面在目标和周围环境上布点，再请求查看绿色预览。每轮重新预览都替换之前的种子。
 - 要去掉环境，可以输入“选中这个车，把周围环境删掉”。核对绿色区域是否覆盖车身和轮胎，留意路牌、围栏和地面。预览不准确时点 **Reject**，换角度或调整种子再试。单视图无法保证遮挡部分选得完整。
-- 对识别为去背景的请求，助手会检查本轮是否取得预览图，应用时核对预览编号，再核对该图层的选中数量。最后的 **selection_keep** 确认框会列出保留和软删除数量。它只处理指定图层，按一次 **Ctrl+Z** 可撤销这次软删除。数量相同的选区仍可能包含不同的高斯，确认期间请避免手动改动。
+- 对识别为去背景的请求，助手先检查预览编号和应用后的选中数量，然后用助手专用的 **review_selection_views** 获取当前画面和绕目标旋转 120° 后的画面。截图和临时转动相机仍需逐次批准。拒绝第二张截图或停止时，编辑器会恢复临时转动前的相机，已应用的选区会保留。
+- 两张截图返回后，模型需在下一步回传本次核验信息，编辑器还会检查图层与选区标识。最后的 **selection_keep** 确认框列出保留和软删除数量。按一次 **Ctrl+Z** 可撤销这次软删除。图像送达不代表判断一定正确，仍需核对目标细节。另可使用[本地多视角深度与 Python Skill](../editor/vision.md)。
 
 ### 批量编辑与任务
 

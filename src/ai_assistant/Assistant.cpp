@@ -170,7 +170,9 @@ void actions() {
         bool keep = name == "selection_keep";
         const auto& args=proposal.at("arguments");
         bool batch=name=="editor_transaction";
-        if (batch)
+        if (proposal.value("temporaryCamera",false))
+            ImGui::TextColored(amber,"Orbit for a second view, then restore the camera?");
+        else if (batch)
             ImGui::TextColored(amber,"Apply all %d edits as one undo step?",int(args.at("commands").size()));
         else
             ImGui::TextColored(amber,"%s",capture ? (name=="depth_capture" ? "Share depth image?" : "Share viewport image?") :
@@ -301,6 +303,7 @@ void poll() {
     drawn = false;
 }
 void shutdown() {
+    if (session) session->disconnect();
     session.reset();
     for (int i = 0; i < 3; ++i) clearKey(i);
 }

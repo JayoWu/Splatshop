@@ -1,6 +1,7 @@
 #include "SplatEditor.h"
 #include "EditorAccess.h"
 #include "GaussianScope.h"
+#include "SelectionEvidence.h"
 #include "tsog/TsogSceneNode.h"
 #include <algorithm>
 #include <limits>
@@ -179,6 +180,8 @@ Json keepSelection(SplatEditor& e,const Json& p) {
         throw std::runtime_error("Select part of the layer before keeping the selection.");
     if (s.selected!=p.at("expectedSelected").get<size_t>() || s.live!=p.at("expectedLive").get<size_t>())
         throw std::runtime_error("Selection or live count changed. Check selection_state and preview again.");
+    if (p.contains("expectedSignature") && p.at("expectedSignature")!=selectionSignature(s))
+        throw std::runtime_error("Selection signature changed. Run selection_inspect and preview again.");
 
     // Delete the complement directly so the foreground stays selected, including after undo.
     auto changes=std::make_shared<FlagChanges>();
@@ -277,6 +280,7 @@ Json transformSelection(SplatEditor& e,const Json& p) {
 } // namespace
 
 void editTools(EditorApi& r,SplatEditor* e) {
+    selectionEvidenceTools(r,e);
     auto id=integer(0,INT_MAX);
     Json text={{"type","string"}};
     r.tool("layer_create","Create and select an empty editable Gaussian layer.",
@@ -339,9 +343,9 @@ void editTools(EditorApi& r,SplatEditor* e) {
     r.tool("selection_delete","Soft-delete selected Gaussians on visible unlocked layers, optionally scoped to id. Undoable.",
         byLayer,[e](const Json& p){return changeFlags(*e,p,Edit::Delete);},false,true);
     r.tool("selection_keep","Keep the selected Gaussians and soft-delete unselected ones on one visible, unlocked layer. "
-        "Verify the foreground visually first. Pass selected and live from selection_state for this id. "
-        "Rejects empty or full selections and changed counts. One undo step.",
-        object({{"id",id},{"expectedSelected",integer(1,INT_MAX)},{"expectedLive",integer(2,INT_MAX)}},
+        "Verify the foreground visually first. Pass selected and live from selection_state or selection_inspect for this id. "
+        "Include expectedSignature from selection_inspect to reject same-count selection changes. One undo step.",
+        object({{"id",id},{"expectedSelected",integer(1,INT_MAX)},{"expectedLive",integer(2,INT_MAX)},{"expectedSignature",text}},
                {"id","expectedSelected","expectedLive"}),[e](const Json& p){return keepSelection(*e,p);},false,true);
     r.tool("selection_transform","Transform selected Gaussians on visible unlocked layers, optionally scoped to id. "
         "XYZ scale factors, XYZ rotation degrees and translation offset in world space. Pivot defaults to selection bounds center.",
