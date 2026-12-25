@@ -1,6 +1,8 @@
 # Editor API 与 Python SDK
 
-在同一个 Splatshop 实例中，内置 AI Assistant、外部 MCP 客户端和 Python 脚本共用 [Editor API](../../src/editor/EditorApi.h) 的参数校验和操作实现。脚本在独立的 Python 进程中运行。编辑器只接收已注册的操作，不执行传入的 Python 源码。
+[目录分工与编译边界](architecture.md)
+
+在同一个 Splatshop 实例中，内置 AI Assistant、外部 MCP 客户端和 Python 脚本共用 [Editor API](../../src/editor/EditorApi.h) 的参数校验和操作实现。[内置任务](vision.md)通过私有管道调用编辑器，外部 Python 脚本通常使用本机 MCP 服务。编辑器只接收已注册的操作，不执行传入的 Python 源码。
 
 [多视角检查与 Python Skill](vision.md) 介绍如何用三视角深度估计目标、预览选区并在验收失败时回滚。
 
@@ -72,7 +74,7 @@ editor.call("mesh_proxy_finish", action="discard")
 ```
 
 - `job_start` 跟踪 `mesh_proxy_build` 和启用 GaussianSelector 时的 `selector_preview`。每个编辑器实例同一时间允许一个受跟踪的活动任务，保留最近 64 条记录。直接调用旧工具仍走原有流程。任务进度按阶段估算。
-- `editor.jobs()`、`job.state()`、`job.cancel()` 分别对应 `job_list`、`job_state`、`job_cancel`。也可在 **Dev → MCP / Agent control → Editor jobs** 中查看并取消任务。任务属于当前编辑器会话，关闭助手或停止 HTTP 监听不会取消任务。
+- `editor.jobs()`、`job.state()`、`job.cancel()` 分别对应 `job_list`、`job_state`、`job_cancel`。也可在 **Dev → Editor jobs** 中查看并取消任务。任务属于当前编辑器会话，关闭助手或停止 HTTP 监听不会取消任务。
 - `job.wait()` 在成功时返回最终状态。失败或取消时抛出 `EditorError`，超时抛出 `TimeoutError`，任务仍可继续。取消代理可能先进入 `cancelling`，需等后台计算结束后再启动下一项。
 - 成功表示预览已就绪，仍需用 `mesh_proxy_finish` 或 `selector_finish` 明确处理预览。提交选区时用 `expectedRequest=done["result"]["request"]` 校验预览编号。`job.id` 与预览编号用途不同。
 

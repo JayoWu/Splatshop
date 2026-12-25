@@ -77,7 +77,7 @@ struct Child {
     }
 
     void write(const Json& data) {
-        auto line = splat_mcp::encode(data) + "\n";
+        auto line = splat_codec::encode(data) + "\n";
         size_t offset = 0;
         while (offset < line.size()) {
             DWORD written = 0;
@@ -157,7 +157,7 @@ void Runner::run() {
             pending.append(buffer, bytes);
             require(pending.size() <= 1024 * 1024, "Assistant message is too large.");
             for (auto end = pending.find('\n'); end != std::string::npos; end = pending.find('\n')) {
-                auto event = splat_mcp::parseMessage(pending.substr(0, end));
+                auto event = splat_codec::parseMessage(pending.substr(0, end));
                 pending.erase(0, end + 1);
                 auto kind = event.at("event").get<std::string>();
                 idle = kind == "answer" || kind == "error" || kind == "connected";
@@ -170,7 +170,7 @@ void Runner::run() {
                     continue;
                 }
                 events.push_back(std::move(event));
-                if (kind == "tool" || kind == "describe") {
+                if (kind == "tool" || kind == "describe" || kind == "skill_begin" || kind == "skill_end") {
                     wake.wait(lock, [&]{ return cancelled || reply.has_value(); });
                     if (cancelled) break;
                     auto data = std::move(*reply);

@@ -1,9 +1,9 @@
 #include "SplatEditor.h"
-#include "EditorAccess.h"
+#include "editor/EditorAccess.h"
 #include "hybrid_scene/SceneImport.h"
 #include "hybrid_scene/MeshStyle.h"
 
-namespace splat_mcp {
+namespace splat_editor {
 void hybridTools(EditorApi& r,SplatEditor* e) {
     auto id=integer(0,INT_MAX);
     r.tool("scene_import_gltf","Import a .gltf or .glb below SPLATSHOP_MCP_ASSET_ROOT. "
@@ -62,4 +62,4 @@ void hybridTools(EditorApi& r,SplatEditor* e) {
             return layerState(*node);
         });
 }
-} // namespace splat_mcp
+} // namespace splat_editor

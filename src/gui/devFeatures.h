@@ -1,4 +1,6 @@
 #pragma once
+#include "editor/EditorRuntime.h"
+#include "gui/EditorJobs.h"
 #ifdef SPLATSHOP_ENABLE_MCP
 #include "mcp/EditorHost.h"
 #endif
@@ -22,6 +24,7 @@ void SplatEditor::makeDevFeaturesGUI() {
 #ifdef SPLATSHOP_ENABLE_MCP
 	splat_mcp::panel(*this);
 #endif
+	splat_editor::drawEditorJobs(editorRuntime->api());
 	if(ImGui::Button("Open Mesh Proxy")) {
 		meshProxy.open();
 		settings.showDevFeatures = false;

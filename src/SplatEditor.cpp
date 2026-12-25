@@ -1,8 +1,6 @@
 #include "SplatEditor.h"
 #include "camera_studio/EditorCameraStudioHost.h"
-#ifdef SPLATSHOP_ENABLE_MCP
 #include "editor/EditorRuntime.h"
-#endif
 #ifdef SPLATSHOP_ENABLE_AI_ASSISTANT
 #include "ai_assistant/Assistant.h"
 #endif
@@ -201,9 +199,7 @@ void SplatEditor::setup(){
 	getFont(13);
 	getFont(23);
 	getFont(33);
-#ifdef SPLATSHOP_ENABLE_MCP
 	editor->editorRuntime = std::make_shared<splat_editor::EditorRuntime>(editor);
-#endif
 #ifdef SPLATSHOP_ENABLE_AI_ASSISTANT
 	assistant::setup(editor->editorRuntime->api());
 #endif

@@ -1,13 +1,14 @@
-option(SPLATSHOP_ENABLE_AI_ASSISTANT "Enable the Windows AI Assistant panel (requires MCP)" ON)
-if(WIN32 AND SPLATSHOP_ENABLE_MCP AND SPLATSHOP_ENABLE_AI_ASSISTANT)
-    add_library(splatshop_assistant STATIC src/ai_assistant/Session.cpp src/ai_assistant/Runner.cpp)
-    target_link_libraries(splatshop_assistant PUBLIC splatshop_mcp)
+option(SPLATSHOP_ENABLE_AI_ASSISTANT "Enable the Windows AI Assistant panel" ON)
+if(WIN32 AND SPLATSHOP_ENABLE_AI_ASSISTANT)
+    add_library(splatshop_assistant STATIC src/ai_assistant/Session.cpp
+        src/ai_assistant/SkillSession.cpp src/ai_assistant/Runner.cpp)
+    target_link_libraries(splatshop_assistant PUBLIC splatshop_codec)
     target_sources(${TARGET_NAME} PRIVATE src/ai_assistant/Assistant.cpp)
     target_link_libraries(${TARGET_NAME} splatshop_assistant)
     set_property(SOURCE src/main.cpp src/SplatEditor.cpp APPEND PROPERTY
         COMPILE_DEFINITIONS SPLATSHOP_ENABLE_AI_ASSISTANT=1)
 endif()
-if(SPLATSHOP_BUILD_MCP_TESTS AND SPLATSHOP_ENABLE_AI_ASSISTANT)
+if(SPLATSHOP_BUILD_EDITOR_TESTS AND SPLATSHOP_ENABLE_AI_ASSISTANT)
     add_executable(assistant_prompt_tests tests/ai_assistant/prompt.cpp
         libs/imgui/imgui.cpp libs/imgui/imgui_draw.cpp libs/imgui/imgui_widgets.cpp libs/imgui/imgui_tables.cpp)
     target_include_directories(assistant_prompt_tests PRIVATE src libs/imgui)
@@ -25,6 +26,11 @@ if(SPLATSHOP_BUILD_MCP_TESTS AND SPLATSHOP_ENABLE_AI_ASSISTANT)
             add_test(NAME assistant_session COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/ai_assistant/loopback.py" "$<TARGET_FILE:assistant_tests>")
             set_tests_properties(assistant_session PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 40)
+            add_executable(assistant_skill_session tests/ai_assistant/skill_session.cpp)
+            target_link_libraries(assistant_skill_session PRIVATE splatshop_assistant)
+            add_test(NAME assistant_skills COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/ai_assistant/skill_session.py" "$<TARGET_FILE:assistant_skill_session>")
+            set_tests_properties(assistant_skills PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 45)
         endif()
     endif()
 endif()

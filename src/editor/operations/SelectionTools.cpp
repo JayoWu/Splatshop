@@ -1,10 +1,10 @@
-#include "GaussianScope.h"
+#include "editor/GaussianScope.h"
 #include "BoxArguments.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
-namespace splat_mcp {
+namespace splat_editor {
 namespace {
 using namespace gaussian_rows;
 
@@ -307,4 +307,4 @@ void selectionTools(EditorApi& r,SplatEditor* e) {
             return layerState(*node);
         });
 }
-} // namespace splat_mcp
+} // namespace splat_editor

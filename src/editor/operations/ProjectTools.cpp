@@ -1,12 +1,12 @@
 #include "SplatEditor.h"
-#include "EditorAccess.h"
+#include "editor/EditorAccess.h"
 #include "hybrid_scene/SceneImport.h"
 #include "scene/GaussianBatch.h"
 #include "tsog/TsogSceneNode.h"
 #include <algorithm>
 #include <fstream>
 
-namespace splat_mcp {
+namespace splat_editor {
 namespace {
 using namespace gaussian_rows;
 using Layer=std::shared_ptr<SceneNode>;
@@ -238,4 +238,4 @@ void projectTools(EditorApi& r,SplatEditor* editor) {
             return sceneState(*editor);
         },false,true);
 }
-} // namespace splat_mcp
+} // namespace splat_editor

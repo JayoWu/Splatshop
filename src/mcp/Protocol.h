@@ -1,8 +1,10 @@
 #pragma once
-#include "editor/EditorApi.h"
+#include "codec/Messages.h"
 
 namespace splat_mcp {
 using splat_editor::Json;
+using splat_codec::encode;
+using splat_codec::parseMessage;
 
 // Non-owning JSON-RPC view. No separate operation handlers or scene state.
 class Registry {
@@ -14,8 +16,5 @@ private:
     const splat_editor::EditorApi& api;
 };
 
-Json toolResult(const splat_editor::EditorApi& api,const std::string& name,const Json& args,bool structured=true);
 Json failure(const Json& id, int code, const std::string& message);
-std::string encode(const Json& value);
-Json parseMessage(const std::string& body);
 } // namespace splat_mcp

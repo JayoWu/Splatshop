@@ -8,7 +8,11 @@ Open **AI Assistant** on the Windows editor menu or run the following from the r
 .\build\Release\SplatEditor.exe --ai-assistant "D:\models\scene.ply"
 ```
 
-The panel requires Python 3.10+ on PATH or an absolute path to `python.exe` in `SPLATSHOP_PYTHON`. It uses the standard library. Keep `scripts/ai_assistant` with the application. Opening the panel alone starts no model request.
+The panel requires Python 3.10+ on PATH or an absolute path to `python.exe` in `SPLATSHOP_PYTHON`. It uses the standard library. Keep `scripts/ai_assistant` and `python/splatshop` with the application. Opening the panel alone starts no model request.
+
+### Local selection skills
+
+With Auto tools enabled, type `/skills` to list registered planners or `/skill current` to review the selected Gaussians. For a centered subject with a known ground plane, try `/skill depth {"ground_z":0}`. These commands run through the private worker without a provider, key, HTTP listener or MCP build. They are omitted from later chat context. The default preview restores the scene. Add `"mode":"select"` or `"mode":"isolate"` to request a persistent edit. Review the approval before proceeding.
 
 | Provider | Setup |
 | --- | --- |
@@ -28,7 +32,7 @@ The menu next to **Send** controls which editor tools the model receives on each
 
 Replies appear as text arrives. Scroll up to read earlier messages and return to the bottom to follow the reply. **Stop** preserves any partial answer as **Assistant (incomplete)**. The panel excludes interrupted exchanges from later prompts. Compatible endpoints that return a single JSON response display the complete answer at once.
 
-The model receives the current prompt, up to five completed exchanges, tool definitions and results. Read-only state may include layer names, bounds, transforms, camera and selection data. **Allow once** authorizes exactly the displayed change or viewport image. Image requests require a vision-capable model. The panel hides for capture. Other viewport overlays may remain visible. **Reject** ends that request. **Stop** interrupts the worker and leaves completed actions in place. **Clear** removes the local conversation and closes the connection. **Forget** clears the typed key for that provider. An environment key remains available to the official provider. Changing a custom URL clears its typed key. No API keys are saved by the panel.
+The model receives the current prompt, up to five completed exchanges, tool definitions and results. Read-only state may include layer names, bounds, transforms, camera and selection data. **Allow once** authorizes the displayed action. A selection skill can request a bounded batch of observations and temporary edits. The prompt indicates whether the candidate images will be shared. Image requests require a vision-capable model. The panel hides for capture. Other viewport overlays may remain visible. **Reject** ends that request. **Stop** interrupts the worker and leaves completed actions in place. **Clear** removes the local conversation and closes the connection. **Forget** clears the typed key for that provider. An environment key remains available to the official provider. Changing a custom URL clears its typed key. No API keys are saved by the panel.
 
 ### Select an object by appearance
 
@@ -36,11 +40,13 @@ Select one loaded, unlocked static Gaussian layer in standard single-view 3DGS. 
 
 Try “Select the truck and remove the background.” The assistant requests a viewport image, places foreground and background seeds, and requests another image to inspect the green GaussianSelector preview. Review each **Allow once** prompt. Check the wheels, ground and occluders before applying. A new preview replaces the seeds. A single view can miss hidden surfaces or include nearby scenery.
 
-For recognized background removal requests, the assistant checks the preview and applied selection, then calls its private **review_selection_views** helper. Review the image requests and temporary camera move. It captures the current view and a second one 120° around the target, restores the camera and checks the selection signature. The model must receive both images before it can propose **selection_keep**. Rejecting a capture or stopping the operation restores the temporary camera and leaves earlier edits in place. The final approval soft-deletes the other live Gaussians on that layer in one undo step. Inspect details such as the ground and wheels. Two views can still miss mistakes.
+For recognized selection requests the worker offers registered planners as `preview_skill_*` functions. The image-based GaussianSelector path can also review the applied foreground with `review_selection_views`. Both use the [same selection workflow](../editor/vision.md). The model receives three candidate images after authorization. A single-use token binds the next request to that preview. Before applying, the worker verifies the layer, selection, cameras and projected masks again. Background removal requires separate approval. Check wheels and ground contact visually. Older hosts without the task protocol retain the two-view review.
 
 ## 中文指南
 
 从仓库根目录启动 Windows 版编辑器，点击顶部 **AI Assistant**。也可以使用上方启动命令，替换为自己的模型路径。需要 Python 3.10 或更高版本，无需额外安装 Python 包。找不到 Python 时，用环境变量 `SPLATSHOP_PYTHON` 指向 `python.exe`。中文字体默认使用微软雅黑，可通过 `SPLATSHOP_FONT` 指定包含中文字形的字体文件。
+
+在 **Auto tools** 模式输入 `/skills` 查看本地技能。输入 `/skill current` 检查已有选区，或在已知地面高度为零的场景输入 `/skill depth {"ground_z":0}`。这些命令不会发给模型，也不会作为下一轮对话的历史。可在未登录、未启动 MCP 的情况下使用。保留程序目录中的 `python/splatshop/` 和 `scripts/ai_assistant/`。
 
 1. **Codex / ChatGPT** 需要本机安装 Codex CLI。点击 **Sign in with ChatGPT** 会复用登录状态，未登录时会打开官方浏览器流程。已登录可直接点 **Load models** 和 **Pick** 选择模型。找不到 CLI 时，将 `SPLATSHOP_CODEX` 设为可执行文件路径。
 2. **OpenAI / API key** 使用官方 Responses API。可在密码框输入密钥，或在启动前设置 `OPENAI_API_KEY`。请选择支持工具调用的模型。
@@ -63,7 +69,7 @@ For recognized background removal requests, the assistant checks the preview and
 - 查看 Mesh Proxy 当前包围盒和选中的高斯数量，先不要构建代理。
 - 把 TSOG 片段定位到 1.2 秒并暂停。
 
-发送指令会把问题、最近五轮已完成的对话、工具描述和调用结果交给所选服务。只读工具可以自动读取图层名、包围盒、相机、选择状态等。每次写操作、视口截图和深度图请求都需要点 **Allow once**。视口截图会隐藏助手面板，可能包含其他编辑器叠加界面。`depth_capture` 返回场景深度图，可选数值深度。接收图像的模型需要支持视觉输入。**Reject** 拒绝当前请求，**Stop** 停止本轮后续调用，已执行的操作会保留。**Clear** 清空本地对话，**Forget** 清除对应输入框的密钥，环境变量仍由系统管理。更换自定义地址会清除原地址的密钥。助手不会把输入的密钥保存到项目或配置文件。
+发送普通对话会把问题、最近五轮已完成的对话、工具描述和调用结果交给所选服务。只读工具可以自动读取图层名、包围盒、相机、选择状态等。普通工具按次确认图像请求和写操作。选区技能按界面显示的范围授权一组临时操作，另行确认保留编辑。视口截图会隐藏助手面板，可能包含其他编辑器叠加界面。`depth_capture` 返回场景深度图，可选数值深度。接收图像的模型需要支持视觉输入。**Reject** 拒绝当前请求，**Stop** 停止本轮后续调用，已执行的操作会保留。**Clear** 清空本地对话，**Forget** 清除对应输入框的密钥，环境变量仍由系统管理。更换自定义地址会清除原地址的密钥。助手不会把输入的密钥保存到项目或配置文件。
 
 ### 看图选物与去背景
 
@@ -71,12 +77,12 @@ For recognized background removal requests, the assistant checks the preview and
 
 - 想先检查识别效果，可以输入“选中这辆卡车，只预览，先不要应用”。助手请求共享视口，按画面在目标和周围环境上布点，再请求查看绿色预览。每轮重新预览都替换之前的种子。
 - 要去掉环境，可以输入“选中这个车，把周围环境删掉”。核对绿色区域是否覆盖车身和轮胎，留意路牌、围栏和地面。预览不准确时点 **Reject**，换角度或调整种子再试。单视图无法保证遮挡部分选得完整。
-- 对识别为去背景的请求，助手先检查预览编号和应用后的选中数量，然后用助手专用的 **review_selection_views** 获取当前画面和绕目标旋转 120° 后的画面。截图和临时转动相机仍需逐次批准。拒绝第二张截图或停止时，编辑器会恢复临时转动前的相机，已应用的选区会保留。
-- 两张截图返回后，模型需在下一步回传本次核验信息，编辑器还会检查图层与选区标识。最后的 **selection_keep** 确认框列出保留和软删除数量。按一次 **Ctrl+Z** 可撤销这次软删除。图像送达不代表判断一定正确，仍需核对目标细节。另可使用[本地多视角深度与 Python Skill](../editor/vision.md)。
+- 助手可以使用注册的选区技能生成候选，也可以先调用 GaussianSelector，再用 `review_selection_views` 检查已应用的选区。允许多视角复核后，编辑器暂时转动相机，在原视角及左右各 120° 获取图像、深度和选区投影，随后恢复相机。授权框会说明这次是否将三张候选图发给模型。
+- 确认时，助手用一次性凭据重新核对图层、选区标识、相机和投影。去背景前的事务确认框会列出保留和软删除数量。验收失败时撤回仍然有效的试改。若有更新的编辑，程序会停止自动回滚。按一次 **Ctrl+Z** 可撤销已完成的去背景事务。详见[选区技能](../editor/vision.md)。
 
 ### 批量编辑与任务
 
-助手可使用 [Editor API 的事务与后台任务](../editor/usage.md)。批量编辑前，确认框会列出每条操作及参数，允许一次即执行整批。每个子操作都需先加载其定义。视觉选区流程会单独确认预览、应用和保留选区，禁止借助事务或后台任务绕过检查。已启动的任务可在 **Dev → MCP / Agent control → Editor jobs** 查看和取消。
+助手可使用 [Editor API 的事务与后台任务](../editor/usage.md)。批量编辑前，确认框会列出每条操作及参数，允许一次即执行整批。每个子操作都需先加载其定义。视觉选区流程会单独确认预览、应用和保留选区，禁止借助事务或后台任务绕过检查。已启动的任务可在 **Dev → Editor jobs** 查看和取消。
 
 ### 流式输出和连续对话
 
@@ -91,15 +97,15 @@ For recognized background removal requests, the assistant checks the preview and
 
 The panel indexes the registry once. The local worker retrieves schemas by name through a private pipe and caches each definition for the turn. The two assistant-only helpers (`find_editor_tools` and `call_editor_tool`) keep the initial function list small across Codex, Responses and Chat Completions. A group lookup returns schemas without running editor code. An indirect call must refer to a tool discovered in this turn. The panel displays the real operation and arguments and applies its usual consent rules. External MCP clients still see the full registry. A lookup can add a model round trip when a request falls outside the local shortcuts.
 
-The Windows panel calls the shared [Editor API](../editor/usage.md) on the render thread. External MCP access stays opt-in. The panel needs neither an HTTP listener nor a pairing token. Set `SPLATSHOP_MCP_ASSET_ROOT` for imports and `SPLATSHOP_MCP_OUTPUT_ROOT` to an existing output directory for project saves, PLY exports, camera paths and AVI recordings. Both are opt-in. Existing outputs are never overwritten. The assistant asks for confirmation before each edit, viewport capture or depth image. For a transaction it displays all commands and asks once for the whole batch. These prompts govern its own calls only.
+The Windows panel calls the shared [Editor API](../editor/usage.md) on the render thread. External MCP access stays opt-in. The panel needs neither an HTTP listener nor a pairing token. Set `SPLATSHOP_MCP_ASSET_ROOT` for imports and `SPLATSHOP_MCP_OUTPUT_ROOT` to an existing output directory for project saves, PLY exports, camera paths and AVI recordings. Both are opt-in. Existing outputs are never overwritten. Direct tool calls require confirmation for writes and image captures. Selection reviews request scoped access as described above. For a transaction it displays all commands and asks once for the whole batch. These prompts govern its own calls only.
 
 One Python worker serves consecutive turns over private pipes. A Windows job object terminates the worker and its Codex child on cancellation, disconnect or reset. [Codex app-server](https://developers.openai.com/codex/app-server/) manages authentication. It must confirm isolated dynamic tools before receiving a prompt. The client reuses the ephemeral thread only while the tool definitions, instructions and completed history match. Otherwise it unsubscribes and starts a fresh thread on the same server. API providers use HTTP keep-alive and [streamed responses](https://developers.openai.com/api/docs/guides/streaming-responses/). The client waits for complete [function calls](https://developers.openai.com/api/docs/guides/function-calling/) before submitting any operation. API keys stay out of command arguments, URLs and diagnostic messages.
 
-Both `SPLATSHOP_ENABLE_MCP` and `SPLATSHOP_ENABLE_AI_ASSISTANT` default to ON. Disable the latter to omit the Windows panel while retaining MCP. The following tests exercise mocked provider requests and a loopback service with the compiled session and registry. They require no credentials.
+The Windows panel and MCP have independent build switches. Both default to ON. Set `SPLATSHOP_ENABLE_MCP=OFF`, `SPLATSHOP_BUILD_MCP_TESTS=OFF` and `SPLATSHOP_BUILD_EDITOR_TESTS=ON` to test the assistant without the HTTP library. The following tests use mock providers and local fixtures.
 
 ```powershell
-cmake -S . -B build -DSPLATSHOP_BUILD_MCP_TESTS=ON
-cmake --build build --config Release --target SplatEditor assistant_tests assistant_prompt_tests mcp_tests
+cmake -S . -B build -DSPLATSHOP_BUILD_EDITOR_TESTS=ON -DSPLATSHOP_BUILD_MCP_TESTS=ON
+cmake --build build --config Release --target SplatEditor assistant_tests assistant_skill_session assistant_prompt_tests mcp_tests
 ctest --test-dir build -C Release -R "assistant_|mcp_protocol" --output-on-failure
 ```
 

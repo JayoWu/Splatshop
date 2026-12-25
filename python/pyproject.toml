@@ -9,8 +9,9 @@ description = "Python client for the local Splatshop editor"
 requires-python = ">=3.10"
 dependencies = []
 
-[tool.setuptools]
-packages = ["splatshop"]
+[tool.setuptools.packages.find]
+include = ["splatshop", "splatshop.*"]
+namespaces = false
 
 [tool.setuptools.package-data]
 splatshop = ["py.typed"]

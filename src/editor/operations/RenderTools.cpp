@@ -1,8 +1,8 @@
 #include "SplatEditor.h"
-#include "EditorAccess.h"
+#include "editor/EditorAccess.h"
 #include <GLFW/glfw3.h>
 
-namespace splat_mcp {
+namespace splat_editor {
 namespace {
 const char* modeName(int mode) {
     switch (mode) {
@@ -113,4 +113,4 @@ void renderTools(EditorApi& r,SplatEditor* e) {
             return {{"width",actualWidth},{"height",actualHeight},{"requestedWidth",w},{"requestedHeight",h}};
         });
 }
-} // namespace splat_mcp
+} // namespace splat_editor

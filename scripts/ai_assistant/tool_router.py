@@ -120,25 +120,26 @@ class ToolRouter:
         self.cache = {}
         self.review = False
 
-    def add_review(self, tools):
+    def add_review(self, tools, runtime=False):
         required = {"editor_state", "camera_set", "viewport_capture", "selection_inspect", "selection_keep"}
         if not required <= self.available or REVIEW in self.available:
             return
         # Disclose every native operation to the panel, even if its schema is
-        # kept out of the model's initial set. Every capture still needs consent.
+        # kept out of the model's initial set. The host owns capture consent.
         self.definitions(sorted(required))
         keep = self.cache["selection_keep"]
         schema = keep["inputSchema"]
         properties = dict(schema.get("properties", {}), reviewToken={
-            "type": "string", "description": "Single-use token from review_selection_views for these two images."})
+            "type": "string", "description": "Single-use token from review_selection_views for these images."})
         required_args = list(dict.fromkeys([*schema.get("required", []), "expectedSignature", "reviewToken"]))
         properties.setdefault("expectedSignature", {"type": "string"})
         reviewed = dict(keep, inputSchema=dict(schema, properties=properties, required=required_args))
         self.cache["selection_keep"] = reviewed
         tools[:] = [reviewed if t["name"] == "selection_keep" else t for t in tools]
-        tools.append(helper(REVIEW, "Review the applied foreground in two viewport images before removing "
+        count = "three" if runtime else "two"
+        tools.append(helper(REVIEW, f"Review the applied foreground in {count} viewport images before removing "
                             "surroundings. This temporarily rotates and restores the orbit camera. "
-                            "Inspect both returned images before using selection_keep.",
+                            "Inspect all returned images before using selection_keep with the returned keep arguments.",
                             {"id": {"type": "integer", "minimum": 0}}))
         self.review = True
 

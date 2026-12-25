@@ -21,5 +21,4 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl;
 };
-std::string base64(const std::string& binary);
 } // namespace splat_mcp

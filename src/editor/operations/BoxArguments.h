@@ -1,9 +1,9 @@
 #pragma once
-#include "Tools.h"
+#include "editor/EditorAccess.h"
 #include "mesh_proxy/SelectionBox.h"
 #include "ImGuizmo.h"
 
-namespace splat_mcp {
+namespace splat_editor {
 inline mesh_proxy::SelectionBox parseBox(const Json& b) {
     mesh_proxy::SelectionBox box{readVec(b.at("center")),readVec(b.at("size"))};
     if (b.contains("degrees")) {
@@ -16,4 +16,4 @@ inline mesh_proxy::SelectionBox parseBox(const Json& b) {
     return box;
 }
 
-} // namespace splat_mcp
+} // namespace splat_editor

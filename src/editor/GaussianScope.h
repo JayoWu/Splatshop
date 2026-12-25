@@ -1,9 +1,9 @@
 #pragma once
 #include "SplatEditor.h"
-#include "EditorAccess.h"
+#include "editor/EditorAccess.h"
 #include "scene/GaussianBatch.h"
 
-namespace splat_mcp {
+namespace splat_editor {
 using SplatsLayer=std::shared_ptr<SNSplats>;
 
 inline void refresh(SplatEditor& e,SNSplats& node) {
@@ -62,4 +62,4 @@ inline void applyFlags(SplatEditor& e,const std::shared_ptr<FlagChanges>& change
     toggle();
     e.addAction({.undo=toggle,.redo=toggle});
 }
-} // namespace splat_mcp
+} // namespace splat_editor

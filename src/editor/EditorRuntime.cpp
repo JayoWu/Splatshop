@@ -1,21 +1,18 @@
 #include "EditorRuntime.h"
 #include "Transaction.h"
-#include "mcp/Tools.h"
+#include "editor/EditorAccess.h"
 #include <climits>
 
 namespace splat_editor {
 EditorRuntime::EditorRuntime(SplatEditor* editor) {
-    using splat_mcp::object;
-    using splat_mcp::arrayOf;
-    using splat_mcp::integer;
-    splat_mcp::registerEditorTools(operations,editor);
+    registerEditorTools(operations,editor);
 
     // The payload schema depends on the operation name. Both dispatchers
     // preflight the exact registered schema before starting any editor work.
     auto command=[](const std::vector<std::string>& names) {
-        auto args=splat_mcp::object();
+        auto args=object();
         args["additionalProperties"]=true;
-        return splat_mcp::object({{"name",{{"type","string"},{"enum",names}}},
+        return object({{"name",{{"type","string"},{"enum",names}}},
                                   {"arguments",args}},{"name","arguments"});
     };
     operations.tool("editor_transaction",
@@ -24,7 +21,7 @@ EditorRuntime::EditorRuntime(SplatEditor* editor) {
         "Optional expectedSelection checks a layer signature. review=true makes an immediately visible, "
         "undoable edit. Finish a changed review with transaction_finish.",
         object({{"label",{{"type","string"}}},{"commands",arrayOf(command(transactionCommands()),1,32)},
-                {"review",splat_mcp::boolean()},
+                {"review",boolean()},
                 {"expectedSelection",object({{"id",integer(0,INT_MAX)},{"signature",{{"type","string"}}}},{"id","signature"})}},
                {"commands"}),
         [this,editor](const Json& p){
@@ -34,7 +31,7 @@ EditorRuntime::EditorRuntime(SplatEditor* editor) {
 
     operations.tool("transaction_finish","Accept or discard the latest provisional transaction by reviewId. "
         "Discard restores the prior redo branch. Later edits prevent automatic rollback.",
-        object({{"reviewId",integer(1,INT_MAX)},{"action",splat_mcp::oneOf({"accept","discard"})}},{"reviewId","action"}),
+        object({{"reviewId",integer(1,INT_MAX)},{"action",oneOf({"accept","discard"})}},{"reviewId","action"}),
         [editor](const Json& p) {
             if (!editor) throw std::logic_error("Editor unavailable.");
             return finishReview(*editor,p);

@@ -1,6 +1,6 @@
 #include "SplatEditor.h"
 #include "editor/Transaction.h"
-#include "mcp/EditorAccess.h"
+#include "editor/EditorAccess.h"
 #include <algorithm>
 #include <atomic>
 #include <climits>
@@ -87,7 +87,7 @@ const std::vector<std::string>& transactionCommands() {
 Json runTransaction(SplatEditor& editor, const EditorApi& api, const Json& args) {
     const auto& commands=args.at("commands");
     preflight(api,commands);
-    splat_mcp::requireEditableScene(editor);
+    requireEditableScene(editor);
     if (args.contains("expectedSelection")) {
         const auto& expected=args.at("expectedSelection");
         const auto actual=api.invoke("selection_inspect",{{"id",expected.at("id")}});
@@ -129,7 +129,7 @@ Json runTransaction(SplatEditor& editor, const EditorApi& api, const Json& args)
 }
 
 Json finishReview(SplatEditor& editor, const Json& args) {
-    splat_mcp::requireEditableScene(editor);
+    requireEditableScene(editor);
     auto action=(editor.history_offset==0 && !editor.history.empty())
         ? std::dynamic_pointer_cast<GroupAction>(editor.history.back()) : nullptr;
     if (!action || !action->reviewId || action->reviewId!=args.at("reviewId").get<int>())

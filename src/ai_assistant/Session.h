@@ -1,5 +1,6 @@
 #pragma once
 #include "Runner.h"
+#include "SkillSession.h"
 #include <set>
 #include <vector>
 
@@ -34,6 +35,7 @@ private:
     bool restoreOrbit();
     void finish(std::string message, bool error = false);
     const splat_editor::EditorApi& api;
+    SkillSession skill;
     Json catalog = Json::object(), names = Json::array(), pending;
     Json savedOrbit;
     std::set<std::string> disclosed;

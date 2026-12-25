@@ -1,6 +1,6 @@
 #pragma once
 
-#include "mcp/Protocol.h"
+#include "codec/Messages.h"
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -8,7 +8,7 @@
 #include <thread>
 
 namespace assistant {
-using splat_mcp::Json;
+using splat_editor::Json;
 
 // One private worker per connection. The I/O thread never touches the editor.
 class Runner {

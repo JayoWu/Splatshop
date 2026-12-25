@@ -1,10 +1,10 @@
 #include "SplatEditor.h"
-#include "Tools.h"
+#include "editor/EditorAccess.h"
 #ifdef SPLATSHOP_ENABLE_GAUSSIAN_SELECTOR
 #include "actions/GaussianSelectorAction.h"
 #include "mesh_proxy/Control.h"
 
-namespace splat_mcp {
+namespace splat_editor {
 namespace {
 Json inspect(SplatEditor& e) {
     auto action=std::dynamic_pointer_cast<GaussianSelectorAction>(e.state.currentAction);
@@ -108,5 +108,5 @@ void selectorTools(EditorApi& r,SplatEditor* e) {
             return {{"applied",op!="cancel"},{"sceneSelected",e->getNumSelectedSplats()}};
         },false,true);
 }
-} // namespace splat_mcp
+} // namespace splat_editor
 #endif

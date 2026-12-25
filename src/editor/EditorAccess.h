@@ -1,11 +1,15 @@
 #pragma once
-#include "Tools.h"
+#include "editor/Schema.h"
 #include <memory>
 #include <filesystem>
 
+struct SplatEditor;
 struct SceneNode;
 struct SNSplats;
-namespace splat_mcp {
+namespace splat_editor {
+void registerEditorTools(EditorApi& api,SplatEditor* editor);
+void proxyTools(EditorApi& registry,SplatEditor* editor);
+void selectorTools(EditorApi& registry,SplatEditor* editor);
 Json layerState(SceneNode& node);
 Json sceneState(SplatEditor& e);
 Json cameraState(SplatEditor& e);
@@ -25,4 +29,4 @@ void renderTools(EditorApi&, SplatEditor*);
 std::filesystem::path assetRoot();
 std::filesystem::path assetPath(const std::string& input,const std::filesystem::path& root,bool gltf);
 void depthTool(EditorApi& registry, SplatEditor* editor);
-} // namespace splat_mcp
+} // namespace splat_editor

@@ -206,7 +206,7 @@ class SdkTests(unittest.TestCase):
     def test_wait_timeout_does_not_cancel(self, clock):
         clock.monotonic.side_effect = [0, 0, .5, 2]
         self.replies.append(result(id=7, status="running"))
-        with self.assertRaises(TimeoutError):
+        with patch("splatshop.transports.time", clock), self.assertRaises(TimeoutError):
             Job(self.editor, 7).wait(timeout=1, poll_interval=2)
         clock.sleep.assert_called_once_with(.5)
         self.assertEqual(self.calls, [("tools/call", {"name": "job_state", "arguments": {"id": 7}})])

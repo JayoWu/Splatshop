@@ -1,12 +1,12 @@
-#include "GaussianScope.h"
-#include "SelectionEvidence.h"
+#include "editor/GaussianScope.h"
+#include "editor/queries/SelectionEvidence.h"
 #include <algorithm>
 #include <bit>
 #include <climits>
 #include <cmath>
 #include <format>
 
-namespace splat_mcp {
+namespace splat_editor {
 namespace {
 constexpr int gridWidth=64,gridHeight=36;
 
@@ -101,4 +101,4 @@ void selectionEvidenceTools(EditorApi& r,SplatEditor* e) {
         "normalized top-left [left,top,right,bottom] rect or null, camera and a view-independent signature for selection_keep.",
         object({{"id",integer(0,INT_MAX)}},{"id"}),[e](const Json& p){return inspectSelection(*e,p);},true);
 }
-} // namespace splat_mcp
+} // namespace splat_editor

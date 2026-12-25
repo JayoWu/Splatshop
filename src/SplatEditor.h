@@ -108,9 +108,7 @@ struct CudaGlMappings{
 struct SplatEditor{
 	
 	inline static SplatEditor* instance;
-#ifdef SPLATSHOP_ENABLE_MCP
 	std::shared_ptr<splat_editor::EditorRuntime> editorRuntime;
-#endif
 
 	Scene scene;
 	shared_ptr<SNSplats> tempSplats = nullptr;
@@ -181,7 +179,7 @@ struct SplatEditor{
 	DeviceState deviceState;
 	// Valid only until the next draw. Read on the render thread after synchronization.
 	RenderTarget desktopPickTarget{};
-	std::string mcpVideoPath; // Relative to the output root, independent of the GUI file picker.
+	std::string recordingOutputPath; // Relative to the output root, independent of the GUI file picker.
 	void* h_state_pinned = nullptr;
 	void* h_tilecounter = nullptr;
 	CUdeviceptr cptr_state;

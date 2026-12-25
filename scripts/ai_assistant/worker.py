@@ -1,13 +1,19 @@
 """A private, serial UTF-8 JSON-lines session. No listening port."""
 from contextlib import ExitStack
 import json
+from pathlib import Path
 import sys
 
 from providers import ApiProvider, ProviderError, MAX_TOOL_CALLS
 from codex_client import Codex
 from tool_router import ToolRouter
-from visual_selection import GUIDE, VisualSelection, object_task
+from visual_selection import GUIDE, SELECTION_GUIDE, VisualSelection, object_task
 from streaming import MAX_TEXT
+
+# The Windows worker runs with -E -s. Resolve the adjacent SDK explicitly,
+# without relying on a user site, PYTHONPATH or a separately installed wheel.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
+from selection_skills import GUIDE as SKILL_GUIDE, REQUIRED, SelectionSkills
 
 
 INSTRUCTIONS = """You are Splatshop's 3D scene assistant. Reply concisely in the user's language.
@@ -54,12 +60,18 @@ class Session:
         return self.dispatch(name, args)
 
     def dispatch(self, name, args, **flags):
-        # The bounded two-view helper has a fixed sequence of native operations.
-        # Keep its IPC ids unique without exhausting the model's tool budget.
         if name not in self.names or not isinstance(args, dict):
             raise ProviderError("The model requested an unavailable tool or invalid arguments.")
+        return self.exchange("tool", name=name, arguments=args, **flags)
+
+    def control(self, kind, args):
+        if kind not in ("skill_begin", "skill_end"):
+            raise ProviderError("Invalid skill control message.")
+        return self.exchange(kind, arguments=args)
+
+    def exchange(self, kind, **fields):
         self.sequence += 1
-        emit("tool", name=name, arguments=args, id=self.sequence, **flags)
+        emit(kind, id=self.sequence, **fields)
         reply = receive()
         if reply.get("id") != self.sequence:
             raise ProviderError("Tool response did not match the request.")
@@ -86,19 +98,32 @@ def chat(provider, request):
     instructions = INSTRUCTIONS if tools else CHAT_ONLY
     execute = session.call
     task = object_task(messages[-1]["content"]) if tools else None
+    skills = None
+    extra = set()
     if task:
-        instructions += "\n" + GUIDE
+        if request.get("selectionRuntime") and REQUIRED <= set(names):
+            skills = SelectionSkills(session, router.definitions, task)
+            specs = skills.tools()
+            tools.extend(specs)
+            extra = {spec["name"] for spec in specs}
+            instructions += "\n" + SKILL_GUIDE
+        instructions += "\n" + (SELECTION_GUIDE if skills else GUIDE)
         if task == "isolate" and request.get("cameraReview") is True:
-            router.add_review(tools)
-        execute = VisualSelection(session.call, task, session.dispatch if router.review else None)
+            router.add_review(tools, runtime=bool(skills))
+        execute = VisualSelection(session.call, task, session.dispatch if router.review else None, skills)
     if router.groups:
         instructions += ("\nUse direct tools first. For missing capabilities, use find_editor_tools "
                          "on the relevant group this turn, then call_editor_tool with the returned name and arguments. "
                          "Do not enumerate groups or search for tools already available.")
     emit("progress", text=f"Waiting for model...  {len(router.direct)} of {len(names)} editor tools loaded."
          if tools else "Waiting for model...  Chat only.")
-    return provider.chat(instructions, messages, tools,
-                         lambda name, args: router.call(name, args, execute))
+
+    def invoke(name, args):
+        if skills and name in extra:
+            return skills.call(name, args)
+        return router.call(name, args, execute)
+
+    return provider.chat(instructions, messages, tools, invoke)
 
 
 def run(request, provider):
@@ -129,6 +154,19 @@ def serve():
     with ExitStack() as stack:
         current = None
         while True:
+            if request.get("action") == "chat":
+                text = request["messages"][-1]["content"].strip()
+                if text.startswith("/skill"):
+                    names = request.get("toolNames", [])
+                    if request.get("selectionRuntime") and REQUIRED <= set(names):
+                        reply = SelectionSkills(Session(names), describe, "preview").local(text)
+                    else:
+                        reply = "Local skills require Auto tools and a compatible editor."
+                    emit("answer", text=reply)
+                    if not persistent:
+                        return
+                    request = receive()
+                    continue
             identity = tuple(request.get(k) for k in ("provider", "base", "protocol", "key", "model", "toolMode"))
             if identity != current:
                 stack.close()

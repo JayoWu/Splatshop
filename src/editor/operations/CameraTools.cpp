@@ -1,12 +1,12 @@
 #include "SplatEditor.h"
-#include "EditorAccess.h"
+#include "editor/EditorAccess.h"
 #include "camera_studio/CameraPathIO.h"
 
-namespace splat_mcp {
+namespace splat_editor {
 namespace {
 Json outputSettings(const SplatEditor& e,const CameraOutputSettings& output) {
     return {{"width",output.width},{"height",output.height},{"fps",output.fps},
-            {"jpegQuality",output.jpegQuality},{"path",e.mcpVideoPath}};
+            {"jpegQuality",output.jpegQuality},{"path",e.recordingOutputPath}};
 }
 
 Json keyframes(const SplatEditor& e) {
@@ -97,10 +97,10 @@ void cameraTools(EditorApi& r,SplatEditor* e) {
             output.height=p.value("height",output.height);
             output.fps=p.value("fps",output.fps);
             output.jpegQuality=p.value("jpegQuality",output.jpegQuality);
-            auto path=p.value("path",e->mcpVideoPath);
+            auto path=p.value("path",e->recordingOutputPath);
             if (p.contains("path")) newFile(path,".avi");
             studio.configureOutput(output);
-            e->mcpVideoPath=std::move(path);
+            e->recordingOutputPath=std::move(path);
             return outputSettings(*e,output);
         });
     r.tool("camera_record","Start silent MJPEG AVI recording of the open Camera Studio path (at least two keys), "
@@ -110,10 +110,10 @@ void cameraTools(EditorApi& r,SplatEditor* e) {
             auto& studio=*e->cameraStudio;
             if (p.at("action")=="start") {
                 ensureFree(*e);
-                auto path=p.value("path",e->mcpVideoPath);
+                auto path=p.value("path",e->recordingOutputPath);
                 if (path.empty()) throw std::invalid_argument("Specify an AVI output path.");
                 studio.recordVideo(newFile(path,".avi"));
-                e->mcpVideoPath=std::move(path);
+                e->recordingOutputPath=std::move(path);
             } else {
                 if (p.contains("path")) throw std::invalid_argument("Only start accepts a path.");
                 studio.stopVideo();
@@ -131,4 +131,4 @@ void cameraTools(EditorApi& r,SplatEditor* e) {
             return cameraState(*e);
         });
 }
-} // namespace splat_mcp
+} // namespace splat_editor

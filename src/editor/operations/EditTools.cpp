@@ -1,12 +1,12 @@
 #include "SplatEditor.h"
-#include "EditorAccess.h"
-#include "GaussianScope.h"
-#include "SelectionEvidence.h"
+#include "editor/EditorAccess.h"
+#include "editor/GaussianScope.h"
+#include "editor/queries/SelectionEvidence.h"
 #include "tsog/TsogSceneNode.h"
 #include <algorithm>
 #include <limits>
 
-namespace splat_mcp {
+namespace splat_editor {
 namespace {
 using Layer=std::shared_ptr<SceneNode>;
 using namespace gaussian_rows;
@@ -358,4 +358,4 @@ void editTools(EditorApi& r,SplatEditor* e) {
             return append(*e,combine(*e,layers,true,nameFor(p,"Selection copy"),transform));
         });
 }
-} // namespace splat_mcp
+} // namespace splat_editor

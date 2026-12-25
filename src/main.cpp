@@ -8,8 +8,8 @@
 #endif
 #ifdef SPLATSHOP_ENABLE_MCP
 #include "mcp/EditorHost.h"
-#include "editor/EditorRuntime.h"
 #endif
+#include "editor/EditorRuntime.h"
 
 #include "Runtime.h"
 #include "CURuntime.h"
@@ -229,8 +229,8 @@ int main(int argc, char** argv) {
 		[&]() { editor->update(); finishImport(); },
 		[&]() {
 			editor->render();
-#ifdef SPLATSHOP_ENABLE_MCP
 			editor->editorRuntime->poll();
+#ifdef SPLATSHOP_ENABLE_MCP
 			splat_mcp::poll(editor->editorRuntime->api());
 #endif
 #ifdef SPLATSHOP_ENABLE_AI_ASSISTANT

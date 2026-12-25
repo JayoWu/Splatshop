@@ -5,9 +5,9 @@ from dataclasses import dataclass
 import math
 from typing import Protocol, Sequence
 
-from .client import Object
-from .depth import contact_boxes, estimate_box
-from .vision import Observation
+from ..client import Object
+from ..depth import contact_boxes, estimate_box
+from ..vision import Observation
 
 
 class Skill(Protocol):

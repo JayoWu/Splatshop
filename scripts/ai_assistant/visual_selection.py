@@ -33,7 +33,7 @@ def object_task(text):
     return "isolate" if isolate else "select"
 
 
-GUIDE = """For selection by appearance use the following workflow, one step at a time.
+SELECTION_GUIDE = """For selection by appearance use the following workflow, one step at a time.
 Inspect editor_state. Identify one visible, unlocked, loaded, selected static 3dgs layer.
 Request viewport_capture early (the editor asks permission). Inspect the actual image before choosing
 coordinates. If images are unavailable, refused, forbidden by the user, or the target is ambiguous,
@@ -49,7 +49,9 @@ refine the full seed set or stop at preview and explain. A single view cannot ve
 For preview-only requests stop there. Otherwise use selector_finish(action=replace) on the reviewed
 request. Replace leaves selections outside the ROI unchanged. For selection alone check selection_state(id)
 and stop. Only for explicit background removal, call review_selection_views(id) alone after applying.
-It asks for two images and a temporary camera rotation, then restores the original orbit. Inspect BOTH
+"""
+
+GUIDE = SELECTION_GUIDE + """It asks for two images and a temporary camera rotation, then restores the original orbit. Inspect BOTH
 images in order with their projections. Projected centers can include occluded points. If either view
 shows leaks, missing parts, or is ambiguous, refine or stop with the selection intact. A single view,
 counts or a signature alone never justify removal. Only after inspecting both views, pass the returned
@@ -89,12 +91,13 @@ def _orbit(camera):
 
 class VisualSelection:
     """One turn's evidence. Permission, validation and all mutations remain in the editor."""
-    def __init__(self, execute, task, review_call=None):
+    def __init__(self, execute, task, review_call=None, skills=None):
         self.execute = execute
         self.task = task
         self.seen = False
         self.ready = self.reviewed = self.applied = self.proof = None
         self.review_call = review_call
+        self.skills = skills
         self.attempts = 0
 
     def _native(self, name, args, **flags):
@@ -150,6 +153,15 @@ class VisualSelection:
             raise ReviewError("Apply a matching reviewed preview first. At most two reviews per turn.")
         self.attempts += 1
         origin = self._scene(args["id"])
+        if self.skills:
+            self._check(origin)
+            try:
+                result = self.skills.preview("current", args, applied=self.applied)
+            except (ValueError, RuntimeError) as exc:
+                raise ReviewError(str(exc)) from exc
+            if not result.get("isError"):
+                self.proof = (_data(result)["keep"], origin)
+            return result
         if abs(math.cos(origin["pitch"])) < 0.5:
             raise ReviewError("Choose a less vertical view for a second look from a different direction.")
         first, image = self._capture(origin)
@@ -216,6 +228,8 @@ class VisualSelection:
                 self._check(orbit)
             except ReviewError as exc:
                 return error(str(exc))
+            if self.skills:
+                return self.skills.call("apply_reviewed_skill", {"reviewToken": args["reviewToken"]})
             args = self.applied
 
         result = self.execute(name, args)

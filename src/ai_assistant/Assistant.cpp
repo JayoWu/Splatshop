@@ -114,7 +114,7 @@ void chat() {
         const bool chatOnly = toolMode == 1;
         ImGui::TextColored(blue,"%s",chatOnly ? "Chat only" : "Ask about your scene");
         ImGui::TextWrapped("%s",chatOnly ? "Editor tools are off. Previous messages are still included." :
-            "For visual tasks, choose a vision model. Each view, depth image and edit needs your approval.");
+            "Use a vision model or type /skills for local workflows. Image access and edits require approval.");
         ImGui::Spacing();
         ImGui::TextDisabled("Try a prompt");
         if (!session->busy()) {
@@ -132,13 +132,16 @@ void chat() {
                 example("Look at view","Inspect the current viewport image and describe the visible objects. Do not edit.");
                 ImGui::SameLine();
                 example("Preview object","Preview a selection of the main visible object using the viewport image. Stop before applying.");
+                example("Local skills","/skills");
+                ImGui::SameLine();
+                example("Review selection","/skill current");
             }
         }
     }
     for (const auto& line : session->transcript) {
         bool user = line.role == "user";
         if (line.role == "tool") {
-            ImGui::TextColored(line.text.ends_with("failed") ? amber : green,"MCP   %s",line.text.c_str());
+            ImGui::TextColored(line.text.ends_with("failed") ? amber : green,"Editor   %s",line.text.c_str());
         } else {
             bool partial = line.role == "partial";
             ImGui::TextColored(user ? blue : (line.role == "error" || partial) ? amber : green,
@@ -170,7 +173,12 @@ void actions() {
         bool keep = name == "selection_keep";
         const auto& args=proposal.at("arguments");
         bool batch=name=="editor_transaction";
-        if (proposal.value("temporaryCamera",false))
+        bool skill=name=="selection_skill";
+        if (skill)
+            ImGui::TextColored(amber,"Allow a temporary multi-view selection review?");
+        else if (name=="transaction_finish")
+            ImGui::TextColored(amber,"Keep this reviewed selection?");
+        else if (proposal.value("temporaryCamera",false))
             ImGui::TextColored(amber,"Orbit for a second view, then restore the camera?");
         else if (batch)
             ImGui::TextColored(amber,"Apply all %d edits as one undo step?",int(args.at("commands").size()));
@@ -179,7 +187,16 @@ void actions() {
                                keep ? "Keep selection and remove the rest?" :
                                name=="job_start" ? "Start a background job?" : "Apply editor operation?");
         ImGui::BeginChild("##details",{0,100},true);
-        ImGui::TextWrapped("%s   /   %s",name.c_str(),provider == Custom ? base : names[provider]);
+        const bool local=skill && !args.value("shareImages",true);
+        ImGui::TextWrapped("%s   /   %s",name.c_str(),local ? "Local only" :
+                           (provider == Custom ? base : names[provider]));
+        if (skill) {
+            ImGui::TextWrapped("%s on layer %d (%s). Orbit and restore, capture up to 12 RGB/depth pairs, "
+                "try temporary boxes. Permanent edits require a separate approval.",
+                args.at("skill").get_ref<const std::string&>().c_str(),args.at("id").get<int>(),
+                args.at("mode").get_ref<const std::string&>().c_str());
+            if (!local) ImGui::TextWrapped("Share the three candidate views with this model.");
+        }
         if (keep && args.is_object() && args.contains("expectedLive") && args.at("expectedLive").is_number_unsigned()
                 && args.contains("expectedSelected") && args.at("expectedSelected").is_number_unsigned()) {
             auto live=args.at("expectedLive").get<unsigned long long>();
@@ -187,11 +204,20 @@ void actions() {
             if (live > selected) ImGui::TextWrapped("Keep %llu, soft-delete %llu. Undo with Ctrl+Z.",selected,live-selected);
         }
         if (batch) {
+            const auto& last=args.at("commands").back();
+            if (last.at("name")=="selection_keep") {
+                const auto& k=last.at("arguments");
+                if (k.contains("expectedLive") && k.contains("expectedSelected")) {
+                    auto count=k.at("expectedSelected").get<long long>();
+                    ImGui::TextWrapped("Keep %lld, soft-delete %lld. Undo with Ctrl+Z.",count,
+                                      k.at("expectedLive").get<long long>()-count);
+                }
+            }
             int index=0;
             for (const auto& op:args.at("commands"))
                 ImGui::TextWrapped("%d. %s  %s",++index,op.at("name").get_ref<const std::string&>().c_str(),
                                    op.at("arguments").dump().c_str());
-        } else ImGui::TextWrapped("%s",args.dump().c_str());
+        } else if (!skill) ImGui::TextWrapped("%s",args.dump().c_str());
         ImGui::EndChild();
         if (ImGui::Button("Allow once")) session->decide(true);
         ImGui::SameLine();

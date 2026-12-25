@@ -14,18 +14,6 @@ Json serverInfo() {
 }
 } // namespace
 
-std::string encode(const Json& value) {
-    return value.dump(-1,' ',false,Json::error_handler_t::replace);
-}
-
-Json parseMessage(const std::string& body) {
-    if (body.size()>256*1024) throw std::invalid_argument("Request too large");
-    return Json::parse(body,[](int depth,Json::parse_event_t,Json&) {
-        if (depth>32) throw std::invalid_argument("Request too deeply nested");
-        return true;
-    });
-}
-
 Json failure(const Json& id,int code,const std::string& message) {
     return {{"jsonrpc","2.0"},{"id",id},{"error",{{"code",code},{"message",message}}}};
 }
@@ -35,23 +23,6 @@ Json Registry::catalog() const {
     result["initialize"]=serverInfo();
     result["versions"]=versions;
     return result;
-}
-
-Json toolResult(const splat_editor::EditorApi& api,const std::string& name,const Json& args,bool structured) {
-    try {
-        auto result=api.invoke(name,args);
-        Json content=Json::array();
-        if (result.contains("_image")) {
-            content.push_back(std::move(result.at("_image")));
-            result.erase("_image");
-        }
-        content.push_back({{"type","text"},{"text",encode(result)}});
-        Json reply={{"content",std::move(content)},{"isError",false}};
-        if (structured) reply["structuredContent"]=std::move(result);
-        return reply;
-    } catch(const std::exception& err) {
-        return {{"isError",true},{"content",Json::array({{{"type","text"},{"text",err.what()}}})}};
-    }
 }
 
 Json Registry::handle(const Json& req) const {
@@ -90,6 +61,6 @@ Json Registry::handle(const Json& req) const {
     if (!p.contains("name") || !p.at("name").is_string()) return failure(id,-32602,"Missing tool name");
     const auto& name=p.at("name").get_ref<const std::string&>();
     if (!api.has(name)) return failure(id,-32602,"Unknown tool");
-    return ok(toolResult(api,name,p.value("arguments",Json::object())));
+    return ok(splat_codec::toolResult(api,name,p.value("arguments",Json::object())));
 }
 } // namespace splat_mcp

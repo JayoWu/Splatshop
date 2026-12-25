@@ -1,14 +1,14 @@
 #include "SplatEditor.h"
-#include "EditorAccess.h"
+#include "editor/EditorAccess.h"
 #include "ImageLoader.h"
-#include "Server.h"
+#include "codec/Messages.h"
 #include "scene/GaussianBatch.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <limits>
 
-namespace splat_mcp {
+namespace splat_editor {
 namespace {
 const RenderTarget& singleFrame(SplatEditor& editor) {
     const auto& t=editor.desktopPickTarget;
@@ -136,7 +136,7 @@ Json depthImage(SplatEditor& e,const Json& p) {
     Json result={{"width",w},{"height",h},{"sourceWidth",t.width},{"sourceHeight",t.height},
                  {"source",source},{"validPixels",hits},{"near",nearZ},{"far",farZ},
                  {"minDepth",hits?Json(lo):Json(nullptr)},{"maxDepth",hits?Json(hi):Json(nullptr)},
-                 {"_image",{{"type","image"},{"mimeType","image/png"},{"data",base64(png)}}}};
+                 {"_image",{{"type","image"},{"mimeType","image/png"},{"data",splat_codec::base64(png)}}}};
     if (numbers) result["values"]=depths;
     return result;
 }
@@ -162,4 +162,4 @@ void depthTool(EditorApi& r, SplatEditor* editor) {
                 {"near",num(0,1e9)},{"far",num(0,1e9)},{"values",boolean()}}),
         [editor](const Json& p){return depthImage(*editor,p);},true);
 }
-} // namespace splat_mcp
+} // namespace splat_editor

@@ -1,9 +1,9 @@
 #include "SplatEditor.h"
 #include "mesh_proxy/Control.h"
-#include "Tools.h"
+#include "editor/EditorAccess.h"
 #include "BoxArguments.h"
 
-namespace splat_mcp {
+namespace splat_editor {
 namespace {
 using namespace mesh_proxy;
 
@@ -113,4 +113,4 @@ void proxyTools(EditorApi& r,SplatEditor* e) {
             return status(*e);
         },false,true);
 }
-} // namespace splat_mcp
+} // namespace splat_editor

@@ -6,13 +6,13 @@ Splatshop 是一款基于 CUDA 的高斯模型编辑器，可用来清理重建�
 
 原项目发表于 *Computer Graphics Forum* 2025，作者为 Markus Schütz、Christoph Peters、Florian Hahlbohm、Elmar Eisemann、Marcus Magnor 和 Michael Wimmer。[原论文](https://doi.org/10.1111/cgf.70214) · [英文版引用与致谢](README.md#acknowledgements)
 
-Windows 版可从顶部 **AI Assistant** 打开独立助手，选择 Codex 登录、OpenAI API Key 或自定义 Base URL，用中文控制编辑器。每次修改场景、发送视口截图或深度图前都需要确认。[配置、权限与示例](docs/ai_assistant/usage.md#中文指南)
+Windows 版可从顶部 **AI Assistant** 打开独立助手，选择 Codex 登录、OpenAI API Key 或自定义 Base URL，用中文控制编辑器。可以在面板中核对编辑内容和图像共享范围。[配置、权限与示例](docs/ai_assistant/usage.md#中文指南)
 
 通过 **Dev → MCP / Agent control → Start local MCP**，Agent 可以读取当前场景、拾取深度、管理图层、用笔刷或几何范围选择高斯、绘制与调色、三点配准、操作 GaussianSelector 和 Mesh Proxy、编辑相机关键帧及控制 TSOG 播放。还可导入 glTF/GLB、调整点径与网格材质、显示线框、测距、读取深度图、调整窗口分辨率，并切换四视图、Core-Tail 和 RaDe-GS。配置输出目录后还可以保存和打开工程及相机轨迹、导出 PLY 和录制 AVI。[MCP 接入、权限与示例](docs/mcp/usage.md)
 
 **Python SDK** 可用 Python 3.10 及以上版本连接当前编辑器，无需第三方运行时依赖。脚本可将多条编辑操作合为一次撤销，查询或取消 GaussianSelector 和 Mesh Proxy 后台任务。[SDK 用法和 Truck 实测脚本](docs/editor/usage.md)
 
-**多视角检查**支持内置助手在去背景前查看两张不同角度的图像。Python Skill 可在本机利用三视角深度估计居中主体，复核保留结果并撤回未通过验收的修改。[多视角操作与适用范围](docs/editor/vision.md)
+**本地选区技能**让内置助手与 Python SDK 共用三视角复核和回滚流程。输入 `/skills` 查看可用技能，输入 `/skill current` 检查当前选区。这两个命令无需登录模型或开启 MCP 服务。[使用方法与限制](docs/editor/vision.md)
 
 ## 编译与启动
 

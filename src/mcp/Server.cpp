@@ -9,8 +9,6 @@
 namespace splat_mcp {
 using namespace std::chrono_literals;
 
-std::string base64(const std::string& binary) { return httplib::detail::base64_encode(binary); }
-
 struct Server::Impl {
     struct Call {
         Json request;

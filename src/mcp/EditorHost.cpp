@@ -96,35 +96,6 @@ void panel(SplatEditor& editor) {
         if (ImGui::Button("Start local MCP")) start(editor);
         if (!status.empty()) ImGui::TextWrapped("%s",status.c_str());
     }
-    if (ImGui::TreeNode("Editor jobs")) {
-        const auto& api=editor.editorRuntime->api();
-        static Json jobs;
-        static std::string jobError;
-        const bool refresh=ImGui::Button("Refresh jobs");
-        if (refresh) jobError.clear();
-        if (refresh || jobs.is_null() || ImGui::GetFrameCount()%20==0)
-            jobs=api.invoke("job_list").at("jobs");
-        if (!jobError.empty()) ImGui::TextWrapped("%s",jobError.c_str());
-        if (jobs.empty()) ImGui::TextDisabled("No jobs in this session");
-        for (const auto& job:jobs) {
-            int id=job.at("id");
-            const auto& state=job.at("status").get_ref<const std::string&>();
-            ImGui::PushID(id);
-            ImGui::Text("#%d  %s  /  %s",id,job.at("name").get_ref<const std::string&>().c_str(),state.c_str());
-            if (state=="running" || state=="cancelling") {
-                ImGui::ProgressBar(job.at("progress").get<float>(),{-1,0},job.at("phase").get_ref<const std::string&>().c_str());
-                if (state=="running" && ImGui::SmallButton("Cancel job")) {
-                    try {
-                        api.invoke("job_cancel",{{"id",id}});
-                        jobError.clear();
-                    } catch (const std::exception& err) { jobError=err.what(); }
-                }
-            }
-            if (state=="failed") ImGui::TextWrapped("%s",job.at("message").get_ref<const std::string&>().c_str());
-            ImGui::PopID();
-        }
-        ImGui::TreePop();
-    }
     ImGui::TreePop();
 }
 } // namespace splat_mcp
