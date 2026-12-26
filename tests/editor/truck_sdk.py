@@ -243,7 +243,7 @@ def run(client, truck):
     print("Seven edits, one undo. Camera restored. Final live count", restored["live"], flush=True)
 
 
-def main(workflow=run, output=OUT):
+def main(workflow=run, output=OUT, *, experiment_root=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("truck", type=Path, help="Original Tanks and Temples Truck iteration_30000 PLY")
     args = parser.parse_args()
@@ -258,6 +258,9 @@ def main(workflow=run, output=OUT):
     env = dict(os.environ, SPLATSHOP_MCP_TOKEN=token, SPLATSHOP_MCP_PORT=str(port),
                SPLATSHOP_MCP_ASSET_ROOT=str(path.parent))
     env.pop("SPLATSHOP_MCP_OUTPUT_ROOT", None)
+    env.pop("SPLATSHOP_LAB", None)
+    if experiment_root is not None:
+        env.update(SPLATSHOP_MCP_OUTPUT_ROOT=str(experiment_root), SPLATSHOP_LAB="1")
     with (output / "editor.log").open("w") as log:
         process = subprocess.Popen([str(exe), "--mcp"], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
         try:

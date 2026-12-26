@@ -64,7 +64,7 @@ $ply = 'E:\CloudPointTest\data\models\truck\point_cloud\iteration_30000\point_cl
 
 ### 工程、图层与选区编辑
 
-启用 GaussianSelector 的版本共有 67 个工具和 5 个只读资源。内置 AI Assistant 与外部 MCP 客户端共用 Editor API。助手会在执行写操作前请求确认，事务会展示所有子操作并整批确认。外部 MCP 客户端获得配对令牌后可直接调用写操作，请只连接可信客户端。
+启用 GaussianSelector 的版本共有 70 个工具和 5 个只读资源。内置 AI Assistant 与外部 MCP 客户端共用 Editor API。助手会在执行写操作前请求确认，事务会展示所有子操作并整批确认。外部 MCP 客户端获得配对令牌后可直接调用写操作，请只连接可信客户端。
 
 默认不允许写文件。启动前将 `SPLATSHOP_MCP_OUTPUT_ROOT` 指向一个已存在的独立输出目录。模型导入仍使用 `SPLATSHOP_MCP_ASSET_ROOT`。以下示例在仓库根目录下启动。
 
@@ -75,6 +75,9 @@ $env:SPLATSHOP_MCP_OUTPUT_ROOT = (New-Item -ItemType Directory -Force -Path .\bu
 
 | 工具 | 参数与行为 |
 |---|---|
+| `experiment_session` | 查询当前实例标识，确认实验审阅票据仍属于本次编辑器会话。 |
+| `experiment_snapshot` | 用 `id` 和新的相对目录 `path` 导出静态 3DGS 行、标定、多视角 RGB、深度、主贡献行号和掩码。可设置 `yawDegrees`、`width` 和 `height`。 |
+| `experiment_apply` | 传入原 `id`、`stamp`、`kind` 和输出目录下的 `.bin` 相对路径。建议放进 `review=true` 的事务，确认后再保留。[文件布局与审阅](../editor/experiments.md) |
 | `scene_save` | `{"path":"truck-v1"}` 将工程写入新目录。保存相机、图层顺序、变换、锁定、显隐、当前图层、静态高斯与资产。OBJ、点云 PLY、TSOG 会打包原始文件，同时保存 OBJ 材质与线框、点径和 TSOG 播放状态。原文件缺失或包含不支持的 glTF/GLB 时会报错。 |
 | `scene_export` | `{"path":"car.ply","id":23,"selectedOnly":true}` 导出世界坐标下的静态高斯。省略 `id` 时合并可见静态高斯图层。默认不限制到选区，跳过已删除行。 |
 | `scene_open` | `{"path":"truck-v1","replace":true}` 从输出根目录打开工程目录或 `scene.json`，兼容原版 `splats/`、`assets/` 布局。读取导入目录内工程时加 `"root":"assets"`。当前场景非空时必须明确传 `replace:true`。成功后清空旧历史，重新查询图层 ID，等待 `loading=false`。 |

@@ -12,6 +12,8 @@ Windows 版可从顶部 **AI Assistant** 打开独立助手，选择 Codex 登�
 
 **Python SDK** 可用 Python 3.10 及以上版本连接当前编辑器，无需第三方运行时依赖。脚本可将多条编辑操作合为一次撤销，查询或取消 GaussianSelector 和 Mesh Proxy 后台任务。[SDK 用法和 Truck 实测脚本](docs/editor/usage.md)
 
+**Splatshop Lab** 支持在独立进程中运行审批过的 Python 脚本，导出多视角图像和高斯属性，预览结果后可撤销或保存为版本化技能。在任务管理器的 **Experiments** 页查询、恢复和审阅任务。[使用指南与 Truck 测试](docs/editor/experiments.md)
+
 **本地选区技能**让内置助手与 Python SDK 共用三视角复核和回滚流程。输入 `/skills` 查看可用技能，输入 `/skill current` 检查当前选区。这两个命令无需登录模型或开启 MCP 服务。[使用方法与限制](docs/editor/vision.md)
 
 ## 编译与启动

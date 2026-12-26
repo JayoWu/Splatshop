@@ -9,7 +9,7 @@ from visual_selection import REVIEW, object_task
 # Groups describe capabilities, never grant permissions. Intersect them with
 # the running editor's names (some builds omit GaussianSelector, for example).
 GROUPS = {
-    "workflows": "editor_transaction transaction_finish job_start job_state job_list job_cancel",
+    "workflows": "editor_transaction transaction_finish job_start job_state job_list job_cancel experiment_session experiment_snapshot experiment_apply",
     "projects": "scene_import scene_import_gltf scene_open scene_save scene_export",
     "layers": "layer_set layer_create layer_delete layer_rename layer_duplicate layer_merge layer_lock history_step",
     "selection": "selection_state selection_inspect select_rectangle select_brush select_sphere select_box depth_pick",

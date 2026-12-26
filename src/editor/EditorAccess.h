@@ -18,6 +18,8 @@ void ensureFree(SplatEditor& e);
 void requireEditableScene(SplatEditor& e);
 void editTools(EditorApi& registry, SplatEditor* editor);
 void projectTools(EditorApi& registry, SplatEditor* editor);
+void experimentTools(EditorApi&, SplatEditor*);
+std::filesystem::path experimentFile(const Json& p);
 void selectionTools(EditorApi&, SplatEditor*);
 void cameraTools(EditorApi&, SplatEditor*);
 std::filesystem::path resolveFile(const Json& p, bool writing, bool allowDirectory=false);

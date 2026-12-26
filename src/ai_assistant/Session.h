@@ -36,6 +36,7 @@ public:
     std::vector<std::string> models;
     struct Line { std::string role, text; };
     std::vector<Line> transcript;
+    Json labPanel; // Refreshed only by explicit local commands on the private pipe.
 
 private:
     void dispatch();

@@ -94,6 +94,7 @@ void kernel_render_gaussians(
 	float expectedDepthSum = 0.0f;
 	float expectedWeightSum = 0.0f;
 	float maxWeight = 0.0f;
+	int dominantFragment = -1;
 	float raDeDepthSum = 0.0f;
 	vec3 raDeNormalSum = vec3(0.0f);
 	float focalX = target.proj[0][0] * width * 0.5f;
@@ -251,6 +252,7 @@ void kernel_render_gaussians(
 				}else if(args.uniforms.measurementDepthMode == 2 || args.uniforms.measurementDepthMode == 3){
 					if(alpha > maxWeight){
 						maxWeight = alpha;
+						dominantFragment = tile.firstIndex + PREFETCH_COUNT * iteration + i;
 						measurementDepth = rasterdata.depth;
 					}
 				}
@@ -298,6 +300,10 @@ void kernel_render_gaussians(
 		}
 		if(target.measurementDepth && measurementDepth < target.measurementDepth[pixelID]){
 			target.measurementDepth[pixelID] = measurementDepth;
+			#ifndef FRAGWISE_ORDERING
+			if(target.cameraPreview && target.indexbuffer && dominantFragment>=0)
+				target.indexbuffer[pixelID]=target.indexbuffer[width*height+indices[dominantFragment]];
+			#endif
 		}
 
 		uint32_t color = 0;

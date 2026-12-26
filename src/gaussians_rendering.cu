@@ -810,6 +810,9 @@ void kernel_stageSplats(
 	// initializes <numVisibleSplats> elements with ordering[index] = index;
 	uint32_t visibleSplatID = atomicAdd(visibleSplatCounter, 1);
 	ordering[visibleSplatID] = visibleSplatID;
+	// Optional per-pixel row ids followed by the stage-to-row map.
+	if(target.cameraPreview && target.indexbuffer)
+		target.indexbuffer[target.width*target.height+visibleSplatID]=uint32_t(splatIndex);
 	#ifdef SPLATSHOP_ENABLE_GAUSSIAN_SELECTOR
 	if(target.selectorStageRows){
 		target.selectorStageRows[visibleSplatID] = model.selectorTarget

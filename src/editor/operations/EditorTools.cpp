@@ -180,6 +180,7 @@ void registerEditorTools(EditorApi& r,SplatEditor* e) {
         object({{"maxSide",integer(160,1920)}}),[](const Json& p){return capture(p.value("maxSide",1100));},true);
     editTools(r,e);
     projectTools(r,e);
+    experimentTools(r,e);
     hybridTools(r,e);
     renderTools(r,e);
     depthTool(r,e);

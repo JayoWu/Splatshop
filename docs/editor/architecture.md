@@ -1,6 +1,6 @@
 # 编辑器与自动化模块
 
-内置助手和外部 Python 脚本共用任务代码。每个进程维护自己的任务状态，C++ 编辑器主线程持有唯一的场景和编辑历史。普通 GUI 和渲染循环不需要经过 Python。外部 MCP 客户端仍可直接调用原生工具。
+内置助手和外部 Python 脚本共用任务代码。常规任务状态由各进程维护，Lab 的实验记录和技能版本持久化到工作区，C++ 编辑器主线程持有唯一的场景和编辑历史。普通 GUI 和渲染循环不需要经过 Python。外部 MCP 客户端仍可直接调用原生工具。
 
 ## 修改应该放在哪里
 
@@ -12,7 +12,9 @@
 | JSON 消息和图像编码 | [codec](../../src/codec) | 供私有管道和 MCP 共享，不启动服务器 |
 | MCP 服务、JSON-RPC 与配对 | [mcp](../../src/mcp) | 复用操作目录，HTTP 线程排队，主线程执行 |
 | 助手面板、授权、私有进程 | [ai_assistant](../../src/ai_assistant) | Session 处理用户决策，SkillSession 限制本轮可操作的图层、命令和复核票据 |
-| 模型登录、对话、工具路由 | [scripts/ai_assistant](../../scripts/ai_assistant) | 将请求转换为技能或编辑器调用。不得把模型参数作为本地代码执行 |
+| 模型登录、对话、工具路由 | [scripts/ai_assistant](../../scripts/ai_assistant) | 将请求转换为技能或编辑器调用。本地实验逐次审批，模型参数无法授予执行权限 |
+| 脚本、资源预算和技能包 | [Lab](../../python/splatshop/lab) | 独立进程按文件交换数据，持久化执行记录，编辑器只接收通过校验的候选 |
+| 实验数据和预览 | [ExperimentTools](../../src/editor/operations/ExperimentTools.cpp) | 维护[快照格式与审阅约定](experiments.md)，在主线程检查来源版本和撤销历史 |
 | 连接编辑器 | [transports](../../python/splatshop/transports) | 默认使用本机 HTTP，内置助手注入私有管道 |
 | 提出选区 | [skills](../../python/splatshop/skills) | 接收观测和失败原因，返回候选范围。通过显式注册让助手与 CLI 发现策略 |
 | 多视角试改与验收 | [runtime](../../python/splatshop/runtime) | 统一预览、选择和隔离，按签名重放，一次撤销恢复 |
@@ -50,6 +52,7 @@ cmake --build build/truck --config Release --target check_truck
 | [跨入口](../../tests/editor/truck_parity.py) | 固定五个包围盒。内置助手、SDK、原始 MCP 请求和混合调用逐行比较选中位、删除位、图层版本、撤销与重做深度。混合调用也覆盖原生按钮背后的函数 | `build/editor-selection-parity/` |
 | [事务与任务](../../tests/editor/truck_sdk.py) | 检查失败回滚、重做保留、选择器和 Mesh Proxy 作业取消与重启 | `build/editor-sdk-results/` |
 | [多视角任务](../../tests/editor/truck_skills.py) | 从深度估算范围，验证三视角复核、拒绝、接管、过期保护、一次撤销和相机恢复 | `build/editor-skills-results/` |
+| [Lab 实验](../../tests/editor/truck_lab.py) | 测试脚本审批、跨会话查询、版本化技能、逐像素可见性、整层试改和过期保护。默认使用 CPU 脚本，可指定 CUDA | `build/editor-lab-results/` |
 
 跨入口测试在真实会话中使用本机固定模型回复，审批仅放行与测试脚本一致的操作。五盒预设和深度估算分别验证执行一致性与自动选区，两者的前景数量可以不同。所有测试均不评估在线模型的语义识别质量。只有设置了 `SPLATSHOP_TRUCK_MODEL` 的目录会构建带测试入口的 `SplatEditorParity.exe`。清空该缓存项后重新构建即可得到常规编辑器。
 

@@ -9,7 +9,7 @@ target_link_libraries(splatshop_codec PUBLIC splatshop_editor_api)
 target_link_libraries(${TARGET_NAME} splatshop_codec)
 target_sources(${TARGET_NAME} PRIVATE
     src/editor/EditorRuntime.cpp src/editor/Transaction.cpp
-    src/editor/selection/SelectionEdit.cpp
+    src/editor/selection/SelectionEdit.cpp src/editor/operations/ExperimentTools.cpp
     src/editor/queries/DepthPick.cpp src/editor/queries/SelectionEvidence.cpp
     src/editor/queries/SceneState.cpp
     src/editor/operations/EditorTools.cpp src/editor/operations/EditTools.cpp
@@ -31,7 +31,7 @@ if(SPLATSHOP_BUILD_EDITOR_TESTS)
         add_test(NAME editor_python_sdk COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor/test_sdk.py")
         set_tests_properties(editor_python_sdk PROPERTIES TIMEOUT 40)
-        foreach(_case vision agent depth skills)
+        foreach(_case vision agent depth skills lab)
             add_test(NAME editor_${_case} COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor/test_${_case}.py")
             set_tests_properties(editor_${_case} PROPERTIES TIMEOUT 40)

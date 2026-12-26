@@ -5,6 +5,7 @@
 #include "imgui.h"
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <memory>
 
@@ -137,6 +138,12 @@ void chat() {
                 example("Local skills","/skills");
                 ImGui::SameLine();
                 example("Review selection","/skill current");
+                const auto lab = std::getenv("SPLATSHOP_LAB");
+                if (lab && std::string_view(lab)=="1") {
+                    example("Experiments","/lab list");
+                    ImGui::SameLine();
+                    example("Lab commands","/lab");
+                }
             }
         }
     }
@@ -176,10 +183,14 @@ void actions() {
         const auto& args=proposal.at("arguments");
         bool batch=name=="editor_transaction";
         bool skill=name=="selection_skill";
-        if (skill)
+        bool experiment=name=="local_experiment";
+        if (experiment)
+            ImGui::TextWrapped("Review the experiment. Approved Python runs with your permissions and can "
+                               "continue after the chat closes.");
+        else if (skill)
             ImGui::TextColored(amber,"Allow a temporary multi-view selection review?");
         else if (name=="transaction_finish")
-            ImGui::TextColored(amber,"Keep this reviewed selection?");
+            ImGui::TextColored(amber,"%s this preview?",args.value("action","")=="discard" ? "Discard" : "Keep");
         else if (proposal.value("temporaryCamera",false))
             ImGui::TextColored(amber,"Orbit for a second view, then restore the camera?");
         else if (batch)
@@ -188,7 +199,7 @@ void actions() {
             ImGui::TextColored(amber,"%s",capture ? (name=="depth_capture" ? "Share depth image?" : "Share viewport image?") :
                                keep ? "Keep selection and remove the rest?" :
                                name=="job_start" ? "Start a background job?" : "Apply editor operation?");
-        ImGui::BeginChild("##details",{0,100},true);
+        ImGui::BeginChild("##details",{0,100},true,experiment ? ImGuiWindowFlags_HorizontalScrollbar : 0);
         const bool local=skill && !args.value("shareImages",true);
         ImGui::TextWrapped("%s   /   %s",name.c_str(),local ? "Local only" :
                            (provider == Custom ? base : names[provider]));
@@ -219,6 +230,11 @@ void actions() {
             for (const auto& op:args.at("commands"))
                 ImGui::TextWrapped("%d. %s  %s",++index,op.at("name").get_ref<const std::string&>().c_str(),
                                    op.at("arguments").dump().c_str());
+        } else if (experiment) {
+            auto detail=args;
+            detail.erase("code");
+            ImGui::TextWrapped("%s",detail.dump(2).c_str());
+            if (args.contains("code")) ImGui::TextUnformatted(args.at("code").get_ref<const std::string&>().c_str());
         } else if (!skill) ImGui::TextWrapped("%s",args.dump().c_str());
         ImGui::EndChild();
         if (ImGui::Button("Allow once")) session->decide(true);

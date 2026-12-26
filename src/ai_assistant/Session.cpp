@@ -5,7 +5,7 @@ namespace assistant {
 namespace {
 bool localCommand(std::string_view input) {
     const auto first=input.find_first_not_of(" \t\r\n");
-    return first!=input.npos && input.substr(first).starts_with("/skill");
+    return first!=input.npos && (input.substr(first).starts_with("/skill") || input.substr(first).starts_with("/lab"));
 }
 }
 Session::Session(const splat_editor::EditorApi& editor) : api(editor), skill(editor) {
@@ -173,6 +173,7 @@ void Session::disconnect() {
 void Session::clear() {
     disconnect();
     monitor.clear();
+    labPanel=nullptr;
     transcript.clear();
     status.clear();
 }
@@ -193,6 +194,13 @@ void Session::decide(bool allow) {
 void Session::dispatch() {
     auto name = pending.at("name").get<std::string>();
     auto id = pending.at("id");
+    if (pending.at("event")=="lab_approve") {
+        runner.respond({{"id",id},{"result",{{"approved",true}}}});
+        pending=nullptr;
+        approved=false;
+        status="Preparing experiment...";
+        return;
+    }
     if (pending.at("event")=="skill_begin") {
         skill.begin(pending.at("arguments"));
         monitor.current()->state="running";
@@ -245,6 +253,13 @@ void Session::poll() {
                 disclosed.insert(name);
             }
             runner.respond({{"definitions",std::move(definitions)}});
+        } else if (kind=="lab_approve") {
+            if (chatOnly || skill.active() || !savedOrbit.is_null() || !api.has("experiment_snapshot") ||
+                !event->at("arguments").is_object() || !event->at("arguments").at("operation").is_string())
+                throw std::invalid_argument("Experiment unavailable");
+            (*event)["name"]="local_experiment";
+            pending=std::move(*event);
+            status="Waiting for experiment approval";
         } else if (kind == "skill_begin") {
             if (chatOnly || skill.active() || !savedOrbit.is_null()) throw std::invalid_argument("Busy");
             SkillSession::validate(event->at("arguments"));
@@ -321,6 +336,7 @@ void Session::poll() {
             status = "Receiving reply...";
         } else if (kind == "answer") {
             streaming.clear();
+            if (event->contains("labPanel")) labPanel=std::move(event->at("labPanel"));
             transcript.push_back({"assistant", event->at("text").get<std::string>()});
             finish("Ready");
         } else if (kind == "progress") {

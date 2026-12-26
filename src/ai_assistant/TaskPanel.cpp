@@ -13,6 +13,7 @@
 #include "gui/EditorJobs.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <format>
 #include <memory>
 
@@ -271,6 +272,97 @@ void review(Session& session, bool toolsEnabled, const std::function<void()>& ap
     ImGui::EndChild();
     if (pending) approval();
 }
+
+// All file I/O and job control stay in the Python client. This panel submits
+// the same local commands as chat, including every approval and undo guard.
+void experiments(Session& session, bool enabled, const std::function<void()>& approval) {
+    if (!enabled) {
+        ImGui::TextWrapped("Choose Auto tools in AI Assistant to manage experiments.");
+        return;
+    }
+    if (session.needsApproval()) {
+        approval();
+        return;
+    }
+    auto run=[&](std::string command) {
+        if (session.busy()) return;
+        session.transcript.push_back({"user",std::move(command)});
+        session.start({{"action","chat"},{"toolMode","auto"}});
+    };
+    if (session.busy()) {
+        ImGui::TextWrapped("%s",session.status.c_str());
+        if (ImGui::Button("Stop request")) session.cancel();
+        return;
+    }
+    if (ImGui::Button("Refresh experiments")) run("/lab list");
+    ImGui::SameLine();
+    ImGui::TextDisabled("Local workspace");
+    if (session.status!="Ready") ImGui::TextWrapped("%s",session.status.c_str());
+    if (!session.transcript.empty() && session.transcript.back().text.starts_with("Experiment stopped."))
+        ImGui::TextWrapped("%s",session.transcript.back().text.c_str());
+    if (session.labPanel.is_null()) {
+        ImGui::TextWrapped("Refresh to load saved skills and recent jobs. Ask the assistant to propose a "
+                           "Python experiment or use /lab in chat.");
+        return;
+    }
+    ImGui::BeginChild("##experiments",{0,0},false);
+    const auto& skills=session.labPanel.at("skills");
+    if (!skills.empty()) {
+        ImGui::Spacing();
+        ImGui::TextColored(blue,"Saved skills");
+        ImGui::TextDisabled("Run on the selected layer with saved defaults");
+        for (const auto& item:skills) {
+            auto name=item.at("name").get<std::string>();
+            ImGui::PushID(name.c_str());
+            if (ImGui::Button("Run skill"))
+                run("/skill "+name+" "+Json{{"version",item.at("version")}}.dump());
+            ImGui::SameLine();
+            ImGui::Text("%s   v%d",name.c_str(),item.at("version").get<int>());
+            ImGui::TextWrapped("%s",item.at("description").get_ref<const std::string&>().c_str());
+            ImGui::PopID();
+        }
+    }
+    ImGui::Spacing();
+    ImGui::TextColored(blue,"Recent experiments");
+    auto& jobs=session.labPanel.at("jobs");
+    if (jobs.empty()) ImGui::TextDisabled("No experiments yet");
+    for (const auto& row:jobs) {
+        const auto id=row.at("id").get<std::string>();
+        const auto status=row.at("status").get<std::string>();
+        const auto review=row.at("review").get<std::string>();
+        const auto kind=row.at("kind").get<std::string>();
+        ImGui::PushID(id.c_str());
+        ImGui::Separator();
+        ImGui::TextColored(status=="succeeded" ? green : amber,"%s  /  %s",
+                           row.at("title").get_ref<const std::string&>().c_str(),
+                           review.empty() ? status.c_str() : review.c_str());
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s  %.8s",row.at("device").get_ref<const std::string&>().c_str(),id.c_str());
+        auto info=row.at("info").get<std::string>();
+        if (!info.empty()) ImGui::TextWrapped("%s",info.c_str());
+        if (row.at("checkpoint").get<bool>()) ImGui::TextDisabled("Checkpoint available");
+        auto action=[&](const char* label,const char* op) {
+            ImGui::SameLine();
+            if (ImGui::Button(label)) run(std::string("/lab ")+op+" "+Json{{"job",id}}.dump());
+        };
+        const float progress=row.at("progress").get<float>();
+        if (progress>=0) ImGui::ProgressBar(progress,{-1,0});
+        if (ImGui::Button("Copy ID")) ImGui::SetClipboardText(id.c_str());
+        if (status=="queued" || status=="running") action("Cancel","cancel");
+        else if (status=="cancelled" || status=="timed_out" || status=="failed" || status=="interrupted")
+            action("Resume","resume");
+        else if (status=="succeeded" && kind!="analysis") {
+            if (review=="pending") {
+                action("Accept","accept");
+                action("Discard","discard");
+            } else if (review=="accepted") action("Undo","undo");
+            else if (review!="unchanged") action("Preview","preview");
+        }
+        ImGui::Spacing();
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+}
 } // namespace
 
 void releaseTaskImages() {
@@ -298,6 +390,11 @@ void drawTasks(bool& open, Session& session, const splat_editor::EditorApi& api,
                 ImGui::TextWrapped("Follow editor jobs and cancel supported operations.");
                 ImGui::SetNextItemOpen(true,ImGuiCond_Once);
                 splat_editor::drawEditorJobs(api);
+                ImGui::EndTabItem();
+            }
+            const auto lab=std::getenv("SPLATSHOP_LAB");
+            if (lab && std::string_view(lab)=="1" && ImGui::BeginTabItem("Experiments")) {
+                experiments(session,toolsEnabled,approval);
                 ImGui::EndTabItem();
             }
             ImGui::EndTabBar();

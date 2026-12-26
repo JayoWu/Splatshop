@@ -1,6 +1,6 @@
 # Editor API 与 Python SDK
 
-[目录分工与编译边界](architecture.md)
+[目录分工与编译边界](architecture.md) · [Lab 脚本、数据交换、Skill 与长任务](experiments.md)
 
 在同一个 Splatshop 实例中，内置 AI Assistant、外部 MCP 客户端和 Python 脚本共用 [Editor API](../../src/editor/EditorApi.h) 的参数校验和操作实现。[内置任务](vision.md)通过私有管道调用编辑器，外部 Python 脚本通常使用本机 MCP 服务。编辑器只接收已注册的操作，不执行传入的 Python 源码。
 
@@ -51,7 +51,8 @@ if tx.result["changed"]:
 
 - `tx.call()` 只收集操作。退出代码块时，SDK 一次发送 `editor_transaction`。发生 Python 异常时放弃缓冲。事务块内不支持嵌套事务或通过同一个客户端执行即时查询。
 - 非空批次包含 1–32 条命令。编辑器先校验所有参数，再在同一编辑器线程中依次执行。成功后返回 `label`、`changed` 和按顺序排列的 `results`。发生常规操作错误时，已记录的修改会逆序撤销，原有重做记录保留。此机制依赖编辑器的撤销记录，无法恢复进程崩溃或设备故障。
-- 请先结束当前工具和预览，关闭 Camera Studio，使用桌面模式。事务只能包含[白名单](../../src/editor/Transaction.cpp)中的同步、可撤销操作。文件读写、截图、历史跳转、后台任务和预览提交均需单独调用。写请求超时后应先核对场景，SDK 不会自动重发。
+- 请先结束当前工具和预览，关闭 Camera Studio，使用桌面模式。事务只能包含[白名单](../../src/editor/Transaction.cpp)中的同步、可撤销操作。工程导入导出、截图、历史跳转、后台任务和预览提交均需单独调用。写请求超时后应先核对场景，SDK 不会自动重发。
+- `experiment_apply` 可在事务内读取已生成的 `.bin` 候选，更新选区或替换整层。使用 `review=True` 先预览。快照导出和脚本运行在事务外进行。
 
 | 类别 | 可用操作 |
 |---|---|

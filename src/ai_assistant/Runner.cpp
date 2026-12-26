@@ -45,6 +45,10 @@ struct Child {
         group.value = CreateJobObjectW(nullptr, nullptr);
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // Explicitly approved long-running jobs outlive this chat. Only the
+        // supervisor requests breakaway. Its own worker stays in a new job.
+        if (auto p = _wgetenv(L"SPLATSHOP_LAB"); p && p[0]==L'1' && !p[1])
+            limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_BREAKAWAY_OK;
         require(group.value && SetInformationJobObject(group.value, JobObjectExtendedLimitInformation,
                                                          &limits, sizeof(limits)));
         STARTUPINFOEXW info{};
@@ -171,7 +175,7 @@ void Runner::run() {
                 }
                 events.push_back(std::move(event));
                 if (kind == "tool" || kind == "describe" || kind == "skill_begin" ||
-                    kind == "skill_progress" || kind == "skill_end") {
+                    kind == "skill_progress" || kind == "skill_end" || kind == "lab_approve") {
                     wake.wait(lock, [&]{ return cancelled || reply.has_value(); });
                     if (cancelled) break;
                     auto data = std::move(*reply);

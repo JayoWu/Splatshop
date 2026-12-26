@@ -14,6 +14,7 @@ from streaming import MAX_TEXT
 # without relying on a user site, PYTHONPATH or a separately installed wheel.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 from selection_skills import GUIDE as SKILL_GUIDE, REQUIRED, SelectionSkills
+import lab_commands
 
 
 INSTRUCTIONS = """You are Splatshop's 3D scene assistant. Reply concisely in the user's language.
@@ -112,6 +113,12 @@ def chat(provider, request):
         if task == "isolate" and request.get("cameraReview") is True:
             router.add_review(tools, runtime=bool(skills))
         execute = VisualSelection(session.call, task, session.dispatch if router.review else None, skills)
+    lab = bool(tools and lab_commands.available(names) and any(
+        lab_commands.requested(text) for text in [m["content"] for m in messages if m["role"]=="user"][-2:]
+    ))
+    if lab:
+        tools.append(lab_commands.TOOL)
+        instructions += "\n"+lab_commands.GUIDE
     if router.groups:
         instructions += ("\nUse direct tools first. For missing capabilities, use find_editor_tools "
                          "on the relevant group this turn, then call_editor_tool with the returned name and arguments. "
@@ -120,6 +127,11 @@ def chat(provider, request):
          if tools else "Waiting for model...  Chat only.")
 
     def invoke(name, args):
+        if lab and name=="lab_experiment":
+            if session.count>=MAX_TOOL_CALLS:
+                raise ProviderError("Tool limit reached.")
+            session.count += 1
+            return lab_commands.invoke(session, describe, args)
         if skills and name in extra:
             return skills.call(name, args)
         return router.call(name, args, execute)
@@ -157,14 +169,29 @@ def serve():
         while True:
             if request.get("action") == "chat":
                 text = request["messages"][-1]["content"].strip()
-                if text.startswith("/skill"):
+                if text.startswith(("/skill","/lab")):
                     names = request.get("toolNames", [])
-                    if request.get("selectionRuntime") and REQUIRED <= set(names):
-                        session = Session(names, request.get("taskPanel", False))
-                        reply = SelectionSkills(session, describe, "preview").local(text)
-                    else:
-                        reply = "Local skills require Auto tools and a compatible editor."
-                    emit("answer", text=reply)
+                    local = lab_commands.available(names)
+                    session = Session(names, request.get("taskPanel", False))
+                    words = text.split()
+                    custom = len(words)>1 and words[0]=="/skill" and words[1] not in ("current","box","depth")
+                    extra = {}
+                    try:
+                        if text.startswith("/lab") or (local and custom):
+                            if local:
+                                reply = lab_commands.local(text,session,describe)
+                                extra["labPanel"] = lab_commands.panel()
+                            else:
+                                reply = "Local experiments need Auto tools, SPLATSHOP_LAB=1 and an editor output root."
+                        elif request.get("selectionRuntime") and REQUIRED <= set(names):
+                            reply = SelectionSkills(session, describe, "preview").local(text)
+                            if local and text=="/skills":
+                                reply += "\nExperiment skills:\n" + lab_commands.local("/lab skills",session,describe)
+                        else:
+                            reply = "Local skills require Auto tools and a compatible editor."
+                    except (KeyError,ValueError,TypeError,lab_commands.EditorError,SyntaxError,OSError) as exc:
+                        reply = "Experiment stopped. "+str(exc)[:400]
+                    emit("answer", text=reply, **extra)
                     if not persistent:
                         return
                     request = receive()

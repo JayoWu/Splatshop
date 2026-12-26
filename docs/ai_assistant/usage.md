@@ -53,11 +53,17 @@ Try “Select the truck and remove the background.” The assistant requests a v
 
 For recognized selection requests the worker offers registered planners as `preview_skill_*` functions. The image-based GaussianSelector path can also review the applied foreground with `review_selection_views`. Both use the [same selection workflow](../editor/vision.md). The model receives three candidate images after authorization. A single-use token binds the next request to that preview. Before applying, the worker verifies the layer, selection, cameras and projected masks again. Background removal requires separate approval. Check wheels and ground contact visually. Older hosts without the task protocol retain the two-view review.
 
+## Local experiments
+
+Enable `SPLATSHOP_LAB=1` and set `SPLATSHOP_MCP_OUTPUT_ROOT` to a dedicated, existing directory. Use `/lab`, `/skills` and **Task Manager → Experiments**. Review the source and parameters before approving. Scripts have your user permissions and can continue running after you close the panel. [Workflow, environment and data format](../editor/experiments.md)
+
 ## 中文指南
 
 从仓库根目录启动 Windows 版编辑器，点击顶部 **AI Assistant**。也可以使用上方启动命令，替换为自己的模型路径。需要 Python 3.10 或更高版本，无需额外安装 Python 包。找不到 Python 时，用环境变量 `SPLATSHOP_PYTHON` 指向 `python.exe`。中文字体默认使用微软雅黑，可通过 `SPLATSHOP_FONT` 指定包含中文字形的字体文件。
 
 在 **Auto tools** 模式输入 `/skills` 查看本地技能。输入 `/skill current` 检查已有选区，或在已知地面高度为零的场景输入 `/skill depth {"ground_z":0}`。这些命令不会发给模型，也不会作为下一轮对话的历史。可在未登录、未启动 MCP 的情况下使用。保留程序目录中的 `python/splatshop/` 和 `scripts/ai_assistant/`。
+
+需要让助手创建 Python 工具时，先按 [Lab 实验指南](../editor/experiments.md) 配置独立输出目录并启用 `SPLATSHOP_LAB=1`。输入 `/lab` 查看命令，在 **Task Manager → Experiments** 查看本地技能和实验。请核对脚本和参数，获准的脚本使用当前用户权限，关闭助手后仍可继续运行。
 
 1. **Codex / ChatGPT** 需要本机安装 Codex CLI。点击 **Sign in with ChatGPT** 会复用登录状态，未登录时会打开官方浏览器流程。已登录可直接点 **Load models** 和 **Pick** 选择模型。找不到 CLI 时，将 `SPLATSHOP_CODEX` 设为可执行文件路径。
 2. **OpenAI / API key** 使用官方 Responses API。可在密码框输入密钥，或在启动前设置 `OPENAI_API_KEY`。请选择支持工具调用的模型。

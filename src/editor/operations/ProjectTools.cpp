@@ -31,6 +31,18 @@ bool within(const fs::path& file,const fs::path& root) {
 
 } // namespace
 
+fs::path experimentFile(const Json& p) {
+    auto root=rootPath(true);
+    const auto raw=p.at("path").get<std::string>();
+    const auto rel=fs::u8path(raw);
+    if (rel.has_root_path() || raw.find(':')!=std::string::npos || rel.extension()!=".bin")
+        throw std::invalid_argument("Expected a relative .bin candidate path.");
+    auto path=fs::canonical(root/rel);
+    if (!within(path,root) || !fs::is_regular_file(path) || path.extension()!=".bin")
+        throw std::invalid_argument("Candidate must be a regular file in the configured output root.");
+    return path;
+}
+
 fs::path resolveFile(const Json& p,bool writing,bool allowDirectory) {
     auto raw=p.at("path").get<std::string>();
     auto rel=fs::u8path(raw);

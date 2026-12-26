@@ -299,6 +299,10 @@ std::vector<glm::vec3> EditorCameraStudioHost::sampleScenePoints() {
 }
 
 CameraPreviewFrame EditorCameraStudioHost::renderPreview(const CameraPreviewRequest& request) {
+	return renderLayer(request,nullptr);
+}
+
+CameraPreviewFrame EditorCameraStudioHost::renderLayer(const CameraPreviewRequest& request,LayerReadback* data) {
 	if(request.width < 16 || request.width > 4096 || request.height < 16 || request.height > 4096)
 		throw std::runtime_error("Invalid camera preview dimensions.");
 	auto& editor = impl->editor;
@@ -326,8 +330,41 @@ CameraPreviewFrame EditorCameraStudioHost::renderPreview(const CameraPreviewRequ
 	float aspect = float(request.width) / request.height, fov = glm::radians(request.pose.fovy);
 	target.proj = Camera::createProjectionMatrix(nearPlane, fov, aspect);
 	target.VP = Camera::createVP(nearPlane, farPlane, fov, aspect, request.width, request.height);
+	// Only an isolated static layer can use a single local row namespace.
+	const size_t pixels=size_t(request.width)*request.height;
+	struct DeviceRows { CUdeviceptr ptr=0; ~DeviceRows(){ if(ptr) cuMemFree(ptr); } } ids;
+	std::unique_ptr<Scene> isolated;
+	if(data) {
+		if (!data->layer || !data->layer->children.empty() || !data->layer->renderOverride.expired())
+			throw std::runtime_error("Expected one source layer without children or preview overrides.");
+		isolated=std::make_unique<Scene>();
+		isolated->world->children.push_back(data->layer);
+		checkCuda(cuMemAlloc(&ids.ptr,(pixels+data->layer->dmng.data.count)*sizeof(uint64_t)), "Allocate visibility buffer");
+		target.indexbuffer=reinterpret_cast<uint64_t*>(ids.ptr);
+		checkCuda(cuMemsetD8(ids.ptr,255,pixels*sizeof(uint64_t)), "Clear visibility buffer");
+		editor.launchArgs.uniforms.measurementDepthMode=2;
+		editor.launchArgs.uniforms.showRing=false;
+		editor.launchArgs.uniforms.showTiles=false;
+	}
 	std::vector<RenderTarget> targets{target};
-	editor.draw(&editor.scene, targets); target = targets[0];
+	editor.draw(isolated?isolated.get():&editor.scene, targets); target = targets[0];
+	if(data) {
+		data->view=target.view;
+		data->projection=target.proj;
+		std::vector<uint64_t> deviceRows(pixels);
+		std::vector<float> depth(pixels);
+		checkCuda(cuMemcpyDtoH(deviceRows.data(),ids.ptr,pixels*sizeof(uint64_t)),"Read visible IDs");
+		checkCuda(cuMemcpyDtoH(depth.data(),CUdeviceptr(target.measurementDepth),pixels*sizeof(float)),"Read depth");
+		data->rows.assign(pixels,UINT32_MAX);
+		data->depth.assign(pixels,0);
+		for(size_t i=0;i<pixels;++i) {
+			const auto dst=(request.height-1-i/request.width)*request.width+i%request.width;
+			if(deviceRows[i]<data->layer->dmng.data.count && std::isfinite(depth[i]) && depth[i]>0) {
+				data->rows[dst]=uint32_t(deviceRows[i]);
+				data->depth[dst]=depth[i];
+			}
+		}
+	}
 	SurfaceMapping mapping{impl->registeredTexture, editor.mainstream};
 	mapping.map();
 	editor.prog_gaussians_rendering->launch("kernel_toOpenGL",

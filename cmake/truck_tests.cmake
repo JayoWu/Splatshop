@@ -15,7 +15,7 @@ set_property(TARGET ${TARGET_NAME} PROPERTY OUTPUT_NAME SplatEditorParity)
 target_sources(${TARGET_NAME} PRIVATE tests/editor/SelectionHarness.cpp)
 set_property(SOURCE src/main.cpp APPEND PROPERTY COMPILE_DEFINITIONS SPLATSHOP_SELECTION_TEST_HOST=1)
 set_property(TARGET assistant_task_panel PROPERTY EXCLUDE_FROM_ALL FALSE)
-foreach(_test truck_parity truck_sdk truck_skills)
+foreach(_test truck_parity truck_sdk truck_skills truck_lab)
     add_test(NAME ${_test} COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor/${_test}.py" "${SPLATSHOP_TRUCK_MODEL}")
     set_tests_properties(${_test} PROPERTIES LABELS truck TIMEOUT 420 RUN_SERIAL TRUE
