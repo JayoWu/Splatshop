@@ -633,6 +633,21 @@ void drawsplats_3dgs_staged(
 	
 }
 
+void drawsplats_inversphere(Scene* scene, vector<ConcurrentTarget> targets){
+	// Use the staged covariance and depth sort even when experimental SoA is on.
+	drawsplats_3dgs_staged(scene, targets);
+	auto editor = SplatEditor::instance;
+	// In the natural view the splats themselves define the silhouette.
+	const auto& sphere = editor->launchArgs.uniforms.inversphere;
+	if (sphere.style != INVERSPHERE_GLASS || sphere.amount <= 0.8f) return;
+	for(auto& concurrent : targets){
+		auto& target = concurrent.target;
+		editor->prog_gaussians_rendering->launch("kernel_inversphereGlass",
+			{&editor->launchArgs, &target}, target.width * target.height, concurrent.sidestream);
+	}
+	for(auto& concurrent : targets) cuStreamSynchronize(concurrent.sidestream);
+}
+
 void drawsplats_3dgs_concurrent_sortfree(
 	Scene* scene,
 	vector<ConcurrentTarget> targets
@@ -1608,6 +1623,7 @@ void SplatEditor::draw(Scene* scene, vector<RenderTarget>& targets){
 	const auto& backend = splat_render::get(settings.splatRenderer);
 	// A key press or native resize can change the path after update() made
 	// the common launch arguments. Keep the kernel and host on the same path.
+	launchArgs.uniforms.inversphere = settings.inversphere;
 	launchArgs.uniforms.splatRenderer = backend.code;
 	launchArgs.uniforms.rendermode = settings.rendermode;
 	launchArgs.uniforms.enableRaDeGeometry = settings.enableRaDeGeometry;
@@ -1705,6 +1721,9 @@ void SplatEditor::draw(Scene* scene, vector<RenderTarget>& targets){
 
 		prog_gaussians_rendering->launch("kernel_clearFramebuffer", {&launchArgs, &target}, target.width * target.height, mainstream);
 		cuMemsetD32Async((CUdeviceptr)target.measurementDepth, 0x7f800000, target.width * target.height, mainstream);
+
+		// Unwarped geometry, grid and editing guides would occlude the inverted splats.
+		if (backend.code == SPLATRENDERER_INVERSPHERE && settings.inversphere.amount > 0) continue;
 
 		for (auto& points : pointLayers) {
 			prog_points->launch("kernel_drawPoints", {&points, &target}, points.count, mainstream);

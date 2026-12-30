@@ -143,6 +143,7 @@ class RouterTests(unittest.TestCase):
 
     def test_local_intent_and_followups(self):
         for query, expected in [
+                ("把这个场景放进微缩水晶球", {"render_set", "camera_set", "viewport_capture"}),
                 ("把相机对准选中的图层，然后关闭网格和坐标轴", {"camera_set", "render_set"}),
                 ("把 TSOG 暂停在 1.2 秒", {"tsog_playback"}),
                 ("Frame the selected layer with the camera.", {"camera_set"}),

@@ -437,7 +437,8 @@ void SplatEditor::render(){
 			draw(&scene, targets);
 			target = targets[0];
 			// Camera Studio renders another view into the shared depth scratch space.
-			if (!cameraStudio->isOpen()) desktopPickTarget = target;
+			if (!cameraStudio->isOpen() && settings.splatRenderer != SPLATRENDERER_INVERSPHERE)
+				desktopPickTarget = target;
 
 			prog_gaussians_editing->launch("kernel_computeHoveredObject", {&launchArgs, &target}, 256, mainstream);
 

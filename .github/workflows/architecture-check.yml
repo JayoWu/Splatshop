@@ -30,3 +30,5 @@ jobs:
           "$RUNNER_TEMP/render"
           g++ -std=c++17 -I src -DSPLATSHOP_ENABLE_GAUSSIAN_SELECTOR=1 tests/architecture/render_backends.cpp -o "$RUNNER_TEMP/render-selector"
           "$RUNNER_TEMP/render-selector"
+          g++ -std=c++17 -I src tests/architecture/sphere_inversion.cpp -o "$RUNNER_TEMP/sphere"
+          "$RUNNER_TEMP/sphere"

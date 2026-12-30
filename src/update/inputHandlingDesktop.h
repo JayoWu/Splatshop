@@ -23,7 +23,11 @@ void SplatEditor::setAction(shared_ptr<InputAction> action){
 }
 
 void SplatEditor::inputHandlingDesktop(){
-	if(meshProxy.handleDesktopInput(*this)) return;
+	// Inversphere projects a different space. Keep orbit controls and the renderer shortcut,
+	// but never send its cursor coordinates to a scene edit or placement tool.
+	const bool preview = settings.splatRenderer == SPLATRENDERER_INVERSPHERE;
+	if(preview && state.currentAction) setAction(nullptr);
+	if(!preview && meshProxy.handleDesktopInput(*this)) return;
 	// 相机轨迹操作优先消费输入，避免同时移动场景或触发选择工具。
 	if(cameraStudio->handleDesktopInput()) return;
 
@@ -46,7 +50,8 @@ void SplatEditor::inputHandlingDesktop(){
 	bool isRightClicked    = false; // right click event: press and release without move
 
 	// CHECK SHORTCUTS
-	if(!areShortcutsDisabled() && Runtime::frame_keys.size() > 0){
+	const bool shortcuts = !areShortcutsDisabled() && !Runtime::frame_keys.empty();
+	if(shortcuts && !preview){
 
 		// int key_y = glfwGetKeyScancode(GLFW_KEY_Y);
 		// int key_z = glfwGetKeyScancode(GLFW_KEY_Z);
@@ -121,6 +126,8 @@ void SplatEditor::inputHandlingDesktop(){
 		}else if (isCtrlDown && Runtime::getKeyAction('y') == GLFW_PRESS) {
 			if(!state.currentAction || !state.currentAction->redoInteractionStep()) editor->redo();
 		}
+	}
+	if(shortcuts){
 		if(isSpaceDown && !wasSpaceDown){
 			const auto next = settings.splatRenderer == SPLATRENDERER_3DGS
 				? SPLATRENDERER_PERSPECTIVE_CORRECT : SPLATRENDERER_3DGS;
@@ -131,7 +138,7 @@ void SplatEditor::inputHandlingDesktop(){
 	}
 
 	// zoom to double-clicked location
-	if(ImGui::IsMouseDoubleClicked(0)){
+	if(!preview && ImGui::IsMouseDoubleClicked(0)){
 		
 		vec3 pos = editor->deviceState.hovered_pos;
 		float depth = editor->deviceState.hovered_depth;
@@ -173,7 +180,7 @@ void SplatEditor::inputHandlingDesktop(){
 		// right mouse just released
 		rightDownState.isRightDown = false;
 
-		isRightClicked = rightDownState.hasMoved == false;
+		isRightClicked = !preview && !rightDownState.hasMoved;
 	}
 
 	if(Runtime::mouseEvents.isLeftDownEvent()) isLeftDown = true;

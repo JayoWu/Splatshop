@@ -421,10 +421,23 @@ void kernel_stageSplats(
 	mat4 view = target.view;
 	mat4 proj = target.proj;
 	mat4 worldView = view * world;
-	mat4 worldViewProj = proj * view * world;
 
 	vec3 splatPos = model.position[splatIndex];
 	vec4 worldPos = world * vec4(splatPos, 1.0f);
+	const bool inverted = args.uniforms.splatRenderer == SPLATRENDERER_INVERSPHERE &&
+	                      args.uniforms.inversphere.amount != 0.0f;
+	sphere_inversion::Profile profile;
+	vec3 axis(0.0f);
+	if(inverted){
+		const auto& settings = args.uniforms.inversphere;
+		const vec3 center(settings.centerX, settings.centerY, settings.centerZ);
+		const vec3 offset = vec3(worldPos) - center;
+		const float r = length(offset);
+		if(!sphere_inversion::evaluate(settings, r, profile)) return;
+		if(r > 0.0f) axis = offset / r;
+		worldPos = vec4(center + offset * profile.tangential, 1.0f);
+	}
+	// Both the sort key and the stored depth must use the mapped center.
 	vec4 viewPos = view * worldPos;
 	vec4 ndc = proj * viewPos;
 
@@ -443,6 +456,7 @@ void kernel_stageSplats(
 	// if(grid.thread_rank() == 0) printf("%llu\n", uint64_t(model.depth));
 	// if(grid.thread_rank() == 0) printf("%llu\n", uint64_t(model.flags));
 
+	if(inverted && !(isfinite(ndc.x) && isfinite(ndc.y) && isfinite(ndc.w) && isfinite(viewPos.z))) return;
 	float cameraDepth = -viewPos.z;
 	if(target.projectionMode == PROJECTION_PERSPECTIVE && ndc.w <= 0.0f) return;
 	if(target.projectionMode == PROJECTION_ORTHOGRAPHIC && cameraDepth <= 0.0f) return;
@@ -451,33 +465,44 @@ void kernel_stageSplats(
 	if(ndc.y < -1.5f || ndc.y >  1.5f) return;
 
 
-	vec4 color = sampleSplatColor(model, splatIndex, worldView);
+	// Static and TSOG appearance use the same pulled-back ray, first from
+	// view to world, then through the inversion and each layer's transform.
+	vec3 sourceDir(0.0f);
+	float shWeight = 1.0f;
+	if(inverted && model.shDegree > 0){
+		const vec3 viewRay = target.projectionMode == PROJECTION_ORTHOGRAPHIC
+			? vec3(0.0f, 0.0f, -1.0f) : vec3(viewPos);
+		const vec3 worldRay = transpose(mat3(view)) * viewRay;
+		const vec3 sourceRay = sphere_inversion::inverseDirection(profile, axis, worldRay, shWeight);
+		const vec3 localRay = inverse(mat3(world)) * sourceRay;
+		const float norm2 = dot(localRay, localRay);
+		if(norm2 > 0.0f && isfinite(norm2)) sourceDir = localRay * rsqrtf(norm2);
+		else shWeight = 0.0f;
+	}
+	vec4 color = inverted && model.tsogDC
+		? sampleTsogColor(model, splatIndex, sourceDir, shWeight)
+		: sampleSplatColor(model, splatIndex, worldView);
+	const bool directSH = target.cameraPreview || inverted;
 
 	// WIP: SHs not yet robust under model and splat transformations
 	constexpr int updateOverXFrames = 10;
 	// if(false)
-	if(target.cameraPreview || (!model.tsogDC && model.shDegree > 0 && !model.color_resolved[splatIndex]) ||
+	if(directSH || (!model.tsogDC && model.shDegree > 0 && !model.color_resolved[splatIndex]) ||
 	   splatIndex % updateOverXFrames == args.uniforms.frameCount % updateOverXFrames)
-	if(!target.isRight)
+	if(!target.isRight || inverted)
 	if(!model.tsogDC && model.shDegree > 0){
 		// if(splatIndex == 0) printf("model.numSHCoefficients: %d \n", model.numSHCoefficients);
 		// int64_t offset = splatIndex * 45;
 		int64_t offset = splatIndex * model.numSHCoefficients;
 		vec3* shs = (vec3*)(model.sphericalHarmonics + offset);
-		vec3 camPos = inverse(target.view) * vec4(0.0f, 0.0f, 0.0f, 1.0f);
-		
-
-		vec4 harmonics = vec4{0.0f};
-		// camdir = normalize(vec3{
-		// 	cos(0.5f * floor(args.uniforms.time)), 
-		// 	sin(0.5f * floor(args.uniforms.time)), 
-		// 	 0.0f
-		// });
-
-		vec3 camdir = normalize(vec3(worldPos) - camPos);
-		camdir = vec3((inverse(model.transform)) * vec4(camdir, 0.0f));
-		camdir = normalize(camdir);
-		harmonics = vec4(getHarmonics(model.shDegree, camdir, shs), 0.0f);
+		vec3 camdir = sourceDir;
+		if(!inverted){
+			vec3 camPos = inverse(target.view) * vec4(0.0f, 0.0f, 0.0f, 1.0f);
+			camdir = normalize(vec3(worldPos) - camPos);
+			camdir = vec3(inverse(model.transform) * vec4(camdir, 0.0f));
+			camdir = normalize(camdir);
+		}
+		vec4 harmonics = vec4(shWeight * getHarmonics(model.shDegree, camdir, shs), 0.0f);
 
 		// vec3 d_scale;
 		// quat d_rotation;
@@ -504,13 +529,13 @@ void kernel_stageSplats(
 			(uint32_t(clamp(256.0f * colBaked.g, 0.0f, 255.0f)) <<  8) |
 			(uint32_t(clamp(256.0f * colBaked.b, 0.0f, 255.0f)) << 16) |
 			(uint32_t(clamp(256.0f * colBaked.a, 0.0f, 255.0f)) << 24);
-		if(target.cameraPreview) color = colBaked;
+		if(directSH) color = colBaked;
 		else model.color_resolved[splatIndex] = C;
 
 		// color = colBaked;
 	}
 
-	if(!model.tsogDC && model.shDegree > 0 && !target.cameraPreview)
+	if(!model.tsogDC && model.shDegree > 0 && !directSH)
 	{
 		uint32_t C = model.color_resolved[splatIndex];
 
@@ -522,6 +547,7 @@ void kernel_stageSplats(
 	}
 
 
+	if(inverted) color.a *= profile.opacity;
 	vec4 quat = model.quaternion[splatIndex];
 
 	// int8_t qw = quat.w * 127.0f;
@@ -657,7 +683,15 @@ void kernel_stageSplats(
 			0.0f, 0.0f, 0.0f);
 	}
 
+	// Project covariance with P' * V * J_inversion * M. In particular,
+	// the nonlinear differential acts after each layer's local transform.
 	mat3 W = transpose(mat3(worldView));
+	if(inverted){
+		mat3 mappedWorld;
+		for(int i = 0; i < 3; ++i)
+			mappedWorld[i] = sphere_inversion::differential(profile, axis, vec3(world[i]));
+		W = transpose(mat3(view) * mappedWorld);
+	}
 	mat3 T = W * J;
 
 	mat3 cov2Dm = transpose(T) * cov3D * T;
@@ -671,8 +705,11 @@ void kernel_stageSplats(
 	float b = cov2Dv.y;
 	float eigenValue1, eigenValue2;
 	vec2 eigenVector1;
-	if (model.tsogDC) {
+	if (model.tsogDC || inverted) {
+		// At r = D the mapped covariance can have rank one, or even zero.
+		if(inverted && !(isfinite(a) && isfinite(b) && isfinite(d))) return;
 		eigenVector1 = tsogProjectedAxes(a, b, d, eigenValue1, eigenValue2);
+		if(inverted && !isfinite(eigenValue1)) return;
 	} else {
 		float D = a * d - b * b;
 		float trace = a + d;
@@ -1374,7 +1411,18 @@ void kernel_clearFramebuffer(CommonLaunchArgs args, RenderTarget target){
 
 	if(pixelID >= numPixels) return;
 
-	target.framebuffer[pixelID] = DEFAULT_PIXEL;
+	uint64_t clear = DEFAULT_PIXEL;
+	const auto& sphere = args.uniforms.inversphere;
+	if(args.uniforms.splatRenderer == SPLATRENDERER_INVERSPHERE &&
+	   sphere.style == INVERSPHERE_NATURAL && sphere.amount > 0.0f){
+		// Keep the clear depth and alpha. Fade from the editor's RGB to #0d0d0d.
+		clear &= ~uint64_t(0x00ffffffu);
+		for(int shift = 0; shift < 24; shift += 8){
+			float channel = float((BACKGROUND_COLOR >> shift) & 0xffu);
+			clear |= uint32_t(channel + (13.0f - channel) * sphere.amount + 0.5f) << shift;
+		}
+	}
+	target.framebuffer[pixelID] = clear;
 }
 
 extern "C" __global__
@@ -1831,3 +1879,4 @@ void kernel_render_gaussians_perspectivecorrect(
 #include "./render/render_gaussians_solid.cuh"
 // #include "./render/render_gaussians_fetchfilter.cuh"
 #include "./render/render_heatmap.cuh"
+#include "./render/render_inversphere.cuh"

@@ -13,6 +13,7 @@ using GaussianDraw = void(Scene*, std::vector<ConcurrentTarget>);
 GaussianDraw drawsplats_3dgs_concurrent;
 GaussianDraw drawsplats_perspectiveCorrect_concurrent;
 GaussianDraw drawsplats_3dgs_concurrent_sortfree;
+GaussianDraw drawsplats_inversphere;
 
 namespace splat_render {
 
@@ -59,7 +60,10 @@ inline constexpr Backend backends[] = {
      TILE_SIZE_PERSPCORRECT, 1 << 16, 0, drawsplats_perspectiveCorrect_concurrent},
     {SPLATRENDERER_SORT_FREE, "sort_free", "Sort-free",
      "Weighted-sum rasterization without depth or fragment sorting.",
-     TILE_SIZE_3DGS, 0, MeasurementDepth, drawsplats_3dgs_concurrent_sortfree}
+     TILE_SIZE_3DGS, 0, MeasurementDepth, drawsplats_3dgs_concurrent_sortfree},
+    {SPLATRENDERER_INVERSPHERE, "inversphere", "Inversphere",
+     "Fold the Gaussian scene into a miniature sphere. Color preview only.",
+     TILE_SIZE_3DGS, 1 << 16, 0, drawsplats_inversphere}
 };
 
 constexpr const Backend* find(std::string_view id) {
@@ -95,7 +99,8 @@ bool select(Settings& s, const Backend& backend, int width, int height) {
         s.enableRaDeGeometry = s.showRaDeGeometryPanel = false;
         s.rendermode = RENDERMODE_COLOR;
     }
-    if ((!backend.supports(CoreTail) && s.rendermode == RENDERMODE_CORETAIL) ||
+    if (backend.code == SPLATRENDERER_INVERSPHERE ||
+        (!backend.supports(CoreTail) && s.rendermode == RENDERMODE_CORETAIL) ||
         (!backend.supports(Heatmap) && s.rendermode == RENDERMODE_HEATMAP) ||
         (s.rendermode == RENDERMODE_TILES && backend.code != SPLATRENDERER_3DGS))
         s.rendermode = RENDERMODE_COLOR;

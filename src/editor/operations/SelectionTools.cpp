@@ -105,6 +105,9 @@ Json spatial(SplatEditor& e,const Json& p,ShapeKind kind) {
         shape.centerZ=center.z;
         shape.radius=p.at("radius");
     } else {
+        // Reject before converting normalized points against the unavailable pick target.
+        if (e.settings.splatRenderer==SPLATRENDERER_INVERSPHERE)
+            throw std::runtime_error("Screen selection is unavailable in Inversphere. Switch to a regular renderer first.");
         const auto& t=e.desktopPickTarget;
         const bool pixels=p.value("units","normalized")=="pixels";
         auto point=[&](float x,float y) -> ScreenPoint {

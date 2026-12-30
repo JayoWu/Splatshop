@@ -4,6 +4,7 @@
 
 #include "./MouseEvents.h"
 #include "./render/RenderConstants.h"
+#include "./render/SphereInversion.h"
 
 // #define QUATERNIONS_FLOAT
 // #define QUATERNIONS_HALF
@@ -538,6 +539,7 @@ struct Uniforms{
 	int showRing;
 	int makePoints;
 	int rendermode;
+	SphereInversionSettings inversphere;
 	int splatRenderer;
 	int brushColorMode;
 	int intersectionMode;

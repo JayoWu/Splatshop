@@ -1172,10 +1172,11 @@ void kernel_computeHoveredObject(CommonLaunchArgs args, RenderTarget target){
 	uint8_t* rgba = (uint8_t*)&colorBits;
 	args.state->hovered_color = {rgba[0], rgba[1], rgba[2], rgba[3]};
 
-	if(__float_as_uint(depth) == Infinity || !(depth > 0.0f)){
-		// DeviceState uses the numeric sentinel because host-side actions compare
-		// hovered_depth directly against the Infinity macro.
-		args.state->hovered_depth = Infinity;
+	// A point reconstructed on the inverted shell is not a source-scene hit.
+	if(args.uniforms.splatRenderer == SPLATRENDERER_INVERSPHERE ||
+	   __float_as_uint(depth) == Infinity || !(depth > 0.0f)){
+		// CUDA defines Infinity as bits. Desktop tools compare against IEEE +infinity.
+		args.state->hovered_depth = __int_as_float(Infinity);
 		args.state->hovered_pos = {0.0f, 0.0f, 0.0f};
 		return;
 	}

@@ -713,7 +713,10 @@ void SplatEditor::makeToolbar(){
 
 			ImGui::SameLine();
 			ImGui::RadioButton("Color", &editor->settings.rendermode, RENDERMODE_COLOR); ImGui::SameLine();
-			ImGui::RadioButton("Depth", &editor->settings.rendermode, RENDERMODE_DEPTH); ImGui::SameLine();
+			splat_render::control(renderer.code != SPLATRENDERER_INVERSPHERE, [&] {
+				ImGui::RadioButton("Depth", &settings.rendermode, RENDERMODE_DEPTH);
+			});
+			ImGui::SameLine();
 			splat_render::control(renderer.supports(splat_render::Heatmap) && !settings.enableRaDeGeometry, [&] {
 				ImGui::RadioButton("Heat", &settings.rendermode, RENDERMODE_HEATMAP);
 			});

@@ -42,10 +42,15 @@ Json describeBackends(int width,int height) {
 
 Json renderState(SplatEditor& e) {
     auto& s=e.settings;
+    const auto& sphere=s.inversphere;
     return {{"renderer",splat_render::get(s.splatRenderer).id},
             {"backends",describeBackends(GLRenderer::width,GLRenderer::height)},
             {"grid",s.showGrid},{"axes",s.showAxes},{"splatSize",s.splatSize},
             {"width",GLRenderer::width},{"height",GLRenderer::height},{"mode",modeName(s.rendermode)},
+            {"inversphere",{{"style",sphere.style==INVERSPHERE_NATURAL?"natural":"glass"},
+                            {"center",Json::array({sphere.centerX,sphere.centerY,sphere.centerZ})},
+                            {"radius",sphere.radius},{"farDistance",sphere.farDistance},
+                            {"compression",sphere.compression},{"amount",sphere.amount},{"glass",sphere.glass}}},
             {"multiview",{{"enabled",s.multiView},{"pipeline",s.multiViewPipeline?"independent":"shared"}}},
             {"coreTail",{{"enabled",s.rendermode==RENDERMODE_CORETAIL},{"k",s.coreTailK},
                          {"alphaThreshold",s.coreTailCoreAlphaThreshold},{"opacity",s.coreTailCoreOpacity}}},
@@ -55,6 +60,11 @@ Json renderState(SplatEditor& e) {
 void setRenderer(SplatEditor& e,const std::string& renderer) {
     const auto* backend=splat_render::find(renderer);
     if (!backend) throw std::invalid_argument("Unknown Gaussian renderer.");
+    if (backend->code==SPLATRENDERER_INVERSPHERE) {
+        ensureFree(e);
+        if (e.state.currentAction)
+            throw std::runtime_error("Finish the editing tool or apply/cancel the selection preview first.");
+    }
     if (!splat_render::select(e.settings,*backend,GLRenderer::width,GLRenderer::height))
         throw std::invalid_argument(backend->resolutionError(GLRenderer::width,GLRenderer::height));
 }

@@ -565,7 +565,9 @@ void Editor::panel(SplatEditor& e) {
                     a.dirty|=ImGui::SliderFloat("Wave",&edit.wave,-0.15f,0.15f);
                     a.dirty|=ImGui::SliderFloat("Stretch",&edit.stretch,-0.65f,1.0f);
                     ImGui::TextWrapped("Hover the surface and press P to pin the nearest proxy vertex.");
-                    if (!ImGui::GetIO().WantCaptureKeyboard && ImGui::IsKeyPressed(GLFW_KEY_P,false)) {
+                    if (e.settings.splatRenderer!=SPLATRENDERER_INVERSPHERE &&
+                        e.deviceState.hovered_depth>0 && e.deviceState.hovered_depth<Infinity &&
+                        !ImGui::GetIO().WantCaptureKeyboard && ImGui::IsKeyPressed(GLFW_KEY_P,false)) {
                         vec3 hit=vec3(glm::inverse(a.view->transform_global)*vec4(e.deviceState.hovered_pos,1));
                         float dist=0.1f*data.mesh.span;
                         int best=-1;

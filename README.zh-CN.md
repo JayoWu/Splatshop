@@ -84,6 +84,7 @@ curl.exe -fL https://raw.githubusercontent.com/OpsiClear-4DGS/tsog/1813a0a188220
 - **Mesh Proxy** 从 **Dev → Open Mesh Proxy** 打开。选择 **3D Bounding Box**，移动、旋转或缩放包围盒，实时查看绿色高亮的高斯。点击 **Build proxy** 提取代理网格，可调节弯曲、扭转、局部形变、定向光和同层投影。也可使用整个静态高斯图层或已有选区。[Truck 示例与测试结果](docs/mesh_proxy/usage.md)
 - **Camera Studio** 从 **Dev → Camera Studio → Open Camera Studio** 打开。可以采集关键相机、编辑轨迹和姿态，在独立窗口预览，将路径保存为 JSON，或录制无声的 AVI/MJPEG 视频。[使用说明](README.md#camera-studio) · [模块结构](docs/camera_studio/architecture.md)
 - **两点测量**从工具栏的 **Measure** 打开。选择深度拾取方式后点击两个位置，即可读取场景坐标中的直线距离。可用方式包括首次透射率阈值、加权期望深度、最大权重高斯深度和 CDF/PDF 多表面深度。[四种方式的区别](README.md#two-point-measurement-and-depth-picking)
+- **微缩水晶球** 从 **Render → Inversphere → From camera** 打开。先把相机放在主体前方的空处，再取景。默认 **Natural** 保留黑底上的场景轮廓，拖动视口可绕球观察，滚轮可推进。**Fold / Unfold** 播放折叠与展开，**Compression** 调节远景层次。切换到 **Glass** 可使用带边缘和高光的球壳。用 **Restore 3DGS** 返回原视角。预览保留高斯源数据，暂时隐藏网格模型和点云，停用屏幕选区与测量。[原理与参数](docs/architecture/render-backend.md#微缩水晶球)
 - **多视图和实验渲染**包括共享高斯预处理的四视图、Sort-Free 加权合成、Core-Tail 透明度合成和 RaDe-GS 深度及法线显示。各渲染模式的入口和论文见英文版。[实验渲染说明](README.md#research-reproductions-and-experimental-rendering)
 
 ## 回归测试

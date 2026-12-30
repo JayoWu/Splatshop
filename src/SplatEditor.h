@@ -233,6 +233,7 @@ struct SplatEditor{
 		float coreTailCoreOpacity         = 1.0f;
 		bool requestDebugDump            = false;
 		bool enableOverlapped            = true;
+		SphereInversionSettings inversphere;
 		int splatRenderer                = SPLATRENDERER_3DGS;
 		int intersectionMode             = INTERSECTION_APPROXIMATE;
 		int brushColorMode               = BRUSHCOLORMODE_NORMAL;

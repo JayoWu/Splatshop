@@ -49,7 +49,7 @@ $ply = 'E:\CloudPointTest\data\models\truck\point_cloud\iteration_30000\point_cl
 | `layer_set`、`history_step` | 选择图层、控制可见性、设置三行四列的局部仿射变换。变换、应用选区与保留代理可撤销或重做 |
 | `camera_set` | 按 `frameLayer` 对准图层，或设置 `target`、`radius`、`yaw`、`pitch`。相机角度使用弧度 |
 | `camera_studio` | 打开或关闭面板、添加当前视角为关键帧、播放、暂停或跳转。至少两个关键帧才能回放 |
-| `render_set` | 切换 `3dgs`、`perspective`、`sort_free`，设置网格、坐标轴和高斯尺寸 |
+| `render_set` | 切换 `3dgs`、`perspective`、`sort_free`、[`inversphere`](../architecture/render-backend.md#微缩水晶球)，设置网格、坐标轴、高斯尺寸和球面反演参数 |
 | `tsog_playback` | 按图层 ID 快进、暂停、播放、调速和循环，时间单位为秒 |
 | `selector_preview`、`selector_state`、`selector_finish` | 在单视图标准 3DGS 中提交矩形 ROI 和前景、背景种子，轮询后应用或取消。坐标以视口左上角为原点，归一化到 0–1，笔刷半径用原始视口像素。应用后可用 `mesh_proxy_build` 的 `selection` 来源 |
 

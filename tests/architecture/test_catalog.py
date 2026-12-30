@@ -26,7 +26,10 @@ class Catalog(unittest.TestCase):
         tools = {item["name"]: item for item in catalog["tools"]}
         self.assertIn("expectedEditId", tools["history_step"]["inputSchema"]["properties"])
         renderer = tools["render_set"]["inputSchema"]["properties"]["renderer"]
-        self.assertCountEqual(renderer["enum"], ["3dgs", "perspective", "sort_free"])
+        self.assertCountEqual(renderer["enum"], ["3dgs", "perspective", "sort_free", "inversphere"])
+        sphere = tools["render_set"]["inputSchema"]["properties"]["inversphere"]
+        self.assertCountEqual(sphere["properties"], ["center", "radius", "farDistance", "compression", "amount", "glass", "style"])
+        self.assertCountEqual(sphere["properties"]["style"]["enum"], ["natural", "glass"])
         for name in ("select_rectangle", "select_brush"):
             props = tools[name]["inputSchema"]["properties"]
             self.assertCountEqual(props["intersection"]["enum"], ["center", "border"])

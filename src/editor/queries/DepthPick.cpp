@@ -11,6 +11,8 @@
 namespace splat_editor {
 namespace {
 const RenderTarget& singleFrame(SplatEditor& editor) {
+    if (editor.settings.splatRenderer==SPLATRENDERER_INVERSPHERE)
+        throw std::runtime_error("Inversphere has no source-scene depth. Switch to a regular renderer first.");
     const auto& t=editor.desktopPickTarget;
     if (!t.framebuffer || t.width<=0 || t.height<=0 || editor.ovr->isActive()
         || editor.settings.multiView || editor.cameraStudio->isOpen())

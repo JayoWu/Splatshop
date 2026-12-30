@@ -164,7 +164,8 @@ namespace {
 void checkShape(SplatEditor& e,const SpatialShape& shape) {
     if (shape.kind==ShapeKind::Sphere) return;
     const auto& t=e.desktopPickTarget;
-    if (e.settings.multiView || !t.framebuffer || t.width<=0 || t.height<=0 || t.cameraPreview)
+    if (e.settings.splatRenderer==SPLATRENDERER_INVERSPHERE || e.settings.multiView ||
+        !t.framebuffer || t.width<=0 || t.height<=0 || t.cameraPreview)
         throw std::runtime_error("Use a rendered single desktop view.");
     if (!shape.count || shape.count>SpatialShape::maxPoints ||
         (shape.kind==ShapeKind::Rectangle && shape.count!=2))
@@ -214,6 +215,8 @@ struct SpatialStroke::State {
     // Never reuse a hit mask if a layer was hidden, locked, unloaded or
     // compacted between two desktop samples.
     void validate() const {
+        if (kind && *kind!=ShapeKind::Sphere && editor.settings.splatRenderer==SPLATRENDERER_INVERSPHERE)
+            throw std::runtime_error("Screen selection cancelled on entering Inversphere.");
         const auto layers=selectionLayers(editor,id);
         for (auto& c:hits)
             if (!c->valid() || std::find(layers.begin(),layers.end(),c->layer)==layers.end())

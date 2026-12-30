@@ -8,6 +8,7 @@
 #include "editor/EditorAccess.h"
 #include "editor/Transaction.h"
 #include "render/RenderBackendRegistry.h"
+#include <limits>
 
 
 namespace splat_editor {
@@ -168,13 +169,43 @@ void registerEditorTools(EditorApi& r,SplatEditor* e) {
         });
     auto rendererIds=Json::array();
     for (const auto& backend:splat_render::backends) rendererIds.push_back(backend.id);
-    r.tool("render_set","Choose the Gaussian renderer and update viewport grid, axes and splat size. "
-        "See editor_state.render.backends for capabilities and resolution limits.",
+    const auto inversion=object({{"style",oneOf({"natural","glass"})},
+                                 {"center",xyz()},{"radius",num(std::numeric_limits<float>::min(),1e9)},
+                                 {"farDistance",num(0,1e9)},{"compression",num(0,1e9)},
+                                 {"amount",num(0,1)},{"glass",num(0,1)}});
+    r.tool("render_set","Choose a Gaussian renderer, grid, axes and splat size. See editor_state.render.backends. "
+        "Patch inversphere independently or set renderer=inversphere to enable it. Style natural (default) folds "
+        "near geometry too. Style glass clips the interior and adds a glass shell. World-space center and radius>0, "
+        "farDistance=0 for infinity or greater than radius, compression>=0, amount and glass in [0,1]. "
+        "The camera and source layers are unchanged.",
         object({{"renderer",oneOf(rendererIds)},{"grid",boolean()},
-               {"axes",boolean()},{"splatSize",num(0.01,10)}}),[e](const Json& p){
+               {"axes",boolean()},{"splatSize",num(0.01,10)},{"inversphere",inversion}}),[e](const Json& p){
             auto& s=e->settings;
             if (e->cameraStudio->inspect().recording) throw std::runtime_error("Recording in progress.");
+            // Resolve partial patches before changing the backend or any of its dependent modes.
+            auto next=s.inversphere;
+            if (p.contains("inversphere")) {
+                const auto& patch=p.at("inversphere");
+                if (patch.contains("style"))
+                    next.style=patch.at("style")=="natural"?INVERSPHERE_NATURAL:INVERSPHERE_GLASS;
+                if (patch.contains("center")) {
+                    const auto center=readVec(patch.at("center"));
+                    next.centerX=center.x;
+                    next.centerY=center.y;
+                    next.centerZ=center.z;
+                }
+                next.radius=patch.value("radius",next.radius);
+                const double farDistance=patch.value("farDistance",double(next.farDistance));
+                next.farDistance=float(farDistance);
+                next.compression=patch.value("compression",next.compression);
+                next.amount=patch.value("amount",next.amount);
+                next.glass=patch.value("glass",next.glass);
+                if (next.radius<=0) throw std::invalid_argument("Inversphere radius must be positive.");
+                if (farDistance>0 && next.farDistance<=next.radius)
+                    throw std::invalid_argument("Inversphere farDistance must be 0 (infinite) or greater than radius.");
+            }
             if (p.contains("renderer")) setRenderer(*e,p.at("renderer").get<std::string>());
+            s.inversphere=next;
             s.showGrid=p.value("grid",s.showGrid);
             s.showAxes=p.value("axes",s.showAxes);
             s.splatSize=p.value("splatSize",s.splatSize);

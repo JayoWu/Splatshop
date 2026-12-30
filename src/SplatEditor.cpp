@@ -1207,6 +1207,7 @@ Uniforms SplatEditor::getUniforms(){
 	uniforms.showRing                 = settings.showRing;
 	uniforms.makePoints               = settings.makePoints;
 	uniforms.rendermode               = settings.rendermode;
+	uniforms.inversphere               = settings.inversphere;
 	uniforms.splatRenderer             = settings.splatRenderer;
 	uniforms.frontToBack              = settings.frontToBack;
 	uniforms.sortEnabled              = settings.sort;

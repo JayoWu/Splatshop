@@ -4,7 +4,7 @@
 #include <iterator>
 #include <stdexcept>
 
-// Reuse the production registration table with CPU stand-ins for the three
+// Reuse the production registration table with CPU stand-ins for the
 // linked CUDA adapters. The Truck test exercises the real adapters.
 struct Scene { int called = -1; };
 struct ConcurrentTarget {};
@@ -19,6 +19,10 @@ void drawsplats_3dgs_concurrent_sortfree(Scene* scene, std::vector<ConcurrentTar
     scene->called = SPLATRENDERER_SORT_FREE;
 }
 
+void drawsplats_inversphere(Scene* scene, std::vector<ConcurrentTarget>) {
+    scene->called = SPLATRENDERER_INVERSPHERE;
+}
+
 struct Settings {
     int splatRenderer = SPLATRENDERER_3DGS;
     int rendermode = RENDERMODE_COLOR;
@@ -31,11 +35,11 @@ void check(bool condition, const char* message) {
 
 int main() {
     using namespace splat_render;
-    static_assert(std::size(backends) == 3);
+    static_assert(std::size(backends) == 4);
     static_assert(find("3dgs")->code == 0 && find("perspective")->code == 1 && find("sort_free")->code == 2);
     check(!find("unknown") && !find(-1), "unknown renderers must fail lookup");
     bool threw = false;
-    try { get(3); } catch (const std::logic_error&) { threw = true; }
+    try { get(4); } catch (const std::logic_error&) { threw = true; }
     check(threw, "unknown codes cannot silently select another renderer");
     for (const auto& b : backends) {
         Scene scene;
@@ -61,7 +65,11 @@ int main() {
 #endif
 
     Settings s;
-    for (const Backend* alternate : {&perspective, &unsorted}) {
+    const auto& sphere = *find("inversphere");
+    check(sphere.code == 3 && !sphere.features && sphere.resolutionError(4097,4096), "preview limits");
+    s.rendermode = RENDERMODE_DEPTH;
+    check(select(s,sphere,1280,720) && s.rendermode == RENDERMODE_COLOR, "preview is color only");
+    for (const Backend* alternate : {&perspective, &unsorted, &sphere}) {
         s.showSolid = true;
         setRaDe(s,true,RENDERMODE_NORMAL,true);
         check(s.enableRaDeGeometry && !s.showSolid && s.showRaDeGeometryPanel, "RaDe activation");

@@ -1,3 +1,4 @@
+#include "inversphere.h"
 
 void SplatEditor::makeMenubar(){
 
@@ -5,6 +6,7 @@ void SplatEditor::makeMenubar(){
 	auto& settings = editor->settings;
 	auto& state = editor->state;
 	auto& scene = editor->scene;
+	static splat_render::InverspherePanel inversphere;
 
 	auto startHighlightButtonIf = [&](bool condition){
 		ImGuiStyle* style = &ImGui::GetStyle();
@@ -58,6 +60,8 @@ void SplatEditor::makeMenubar(){
 			settings.showToolbar = !settings.showToolbar;
 		}
 		endHighlightButtonIf();
+
+		inversphere.menu(*this);
 
 #ifdef SPLATSHOP_ENABLE_AI_ASSISTANT
 		startHighlightButtonIf(assistant::visible());
@@ -133,6 +137,7 @@ void SplatEditor::makeMenubar(){
 
 		ImGui::EndMainMenuBar();
 	}
+	inversphere.draw(*this);
 
 	// ImGui::PopStyleColor();
 

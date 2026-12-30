@@ -29,7 +29,10 @@ void SplatEditor::makeSettings(){
 
 		ImGui::Text("Mode: "); ImGui::SameLine();
 		ImGui::RadioButton("Color##renermode", &settings.rendermode, RENDERMODE_COLOR); ImGui::SameLine();
-		ImGui::RadioButton("Depth##renermode", &settings.rendermode, RENDERMODE_DEPTH); ImGui::SameLine();
+		splat_render::control(renderer.code != SPLATRENDERER_INVERSPHERE, [&] {
+			ImGui::RadioButton("Depth##renermode", &settings.rendermode, RENDERMODE_DEPTH);
+		});
+		ImGui::SameLine();
 		splat_render::control(renderer.supports(splat_render::Heatmap) && !settings.enableRaDeGeometry, [&] {
 			ImGui::RadioButton("Tiles##renermode", &settings.rendermode, RENDERMODE_TILES); ImGui::SameLine();
 			ImGui::RadioButton("Heatmap##renermode", &settings.rendermode, RENDERMODE_HEATMAP);

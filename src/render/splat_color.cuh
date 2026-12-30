@@ -67,22 +67,29 @@ inline vec3 getHarmonics(
 	return result;
 }
 
-inline vec4 sampleSplatColor(const GaussianData& model, unsigned int index, const mat4& modelView) {
-	if (!model.tsogDC) return model.color[index].normalized();
-
+inline vec4 sampleTsogColor(const GaussianData& model, unsigned int index, vec3 dir, float shWeight) {
 	// Decode DC in float space and add directional SH before clamping the
 	// sum. Signed DC can contribute a negative value or one greater than 1.
 	vec3 rgb = vec3(0.5f) + 0.28209479177387814f * model.tsogDC[index];
+	if (model.shDegree > 0 && shWeight > 0.0f) {
+		unsigned int coefficients = (model.shDegree + 1) * (model.shDegree + 1) - 1;
+		const vec3* sh = model.tsogShPalette + coefficients * model.tsogShLabels[index];
+		rgb += shWeight * getHarmonics(model.shDegree, dir, sh);
+	}
+	return vec4(glm::max(rgb, vec3(0.0f)), model.tsogOpacity[index]);
+}
+
+inline vec4 sampleSplatColor(const GaussianData& model, unsigned int index, const mat4& modelView) {
+	if (!model.tsogDC) return model.color[index].normalized();
+
+	vec3 dir(0.0f);
 	if (model.shDegree > 0) {
 		vec3 camera = vec3(glm::inverse(modelView)[3]);
 		vec3 delta = model.position[index] - camera;
 		float norm2 = glm::dot(delta, delta);
-		vec3 dir = norm2 > 0.0f ? delta * rsqrtf(norm2) : vec3(0.0f);
-		unsigned int coefficients = (model.shDegree + 1) * (model.shDegree + 1) - 1;
-		const vec3* sh = model.tsogShPalette + coefficients * model.tsogShLabels[index];
-		rgb += getHarmonics(model.shDegree, dir, sh);
+		dir = norm2 > 0.0f ? delta * rsqrtf(norm2) : vec3(0.0f);
 	}
-	return vec4(glm::max(rgb, vec3(0.0f)), model.tsogOpacity[index]);
+	return sampleTsogColor(model, index, dir, 1.0f);
 }
 
 // The upper flag byte is a staging-only shared RGB exponent. Static layers
