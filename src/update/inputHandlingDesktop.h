@@ -5,6 +5,7 @@
 #include "actions/RectSelectAction.h"
 #include "actions/ThreePointAlignAction.h"
 #include "actions/GizmoAction.h"
+#include "render/RenderBackendRegistry.h"
 
 void SplatEditor::setAction(shared_ptr<InputAction> action){
 	auto editor = SplatEditor::instance;
@@ -119,14 +120,11 @@ void SplatEditor::inputHandlingDesktop(){
 			if(!state.currentAction || !state.currentAction->undoInteractionStep()) editor->undo();
 		}else if (isCtrlDown && Runtime::getKeyAction('y') == GLFW_PRESS) {
 			if(!state.currentAction || !state.currentAction->redoInteractionStep()) editor->redo();
-		}if(isSpaceDown && !wasSpaceDown){
-			
-			if(settings.splatRenderer == SPLATRENDERER_3DGS){
-				settings.splatRenderer = SPLATRENDERER_PERSPECTIVE_CORRECT;
-			}else{
-				settings.splatRenderer = SPLATRENDERER_3DGS;
-			}
-
+		}
+		if(isSpaceDown && !wasSpaceDown){
+			const auto next = settings.splatRenderer == SPLATRENDERER_3DGS
+				? SPLATRENDERER_PERSPECTIVE_CORRECT : SPLATRENDERER_3DGS;
+			splat_render::select(settings, splat_render::get(next), GLRenderer::width, GLRenderer::height);
 		}
 
 		wasSpaceDown = isSpaceDown;

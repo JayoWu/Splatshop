@@ -23,6 +23,7 @@ using namespace std;
 
 #include "utils.cuh"
 #include "editor/selection/SelectionRules.h"
+#include "editor/selection/SpatialRules.h"
 #include "HostDeviceInterface.h"
 #include "math.cuh"
 
@@ -318,201 +319,133 @@ void kernel_copy_model(CommonLaunchArgs args, GaussianData source, GaussianData 
 
 }
 
+// The same hit test drives hover, desktop drags and the Editor API. All
+// screen shapes use the last rendered camera and top-left pixel coordinates.
+namespace {
+using namespace splat_editor;
+
+// Return the two screen-space radii and a unit direction for the major axis.
+// This is the editor's Gaussian covariance projection, including the viewport
+// scale and minimum EWA footprint. The screen-space Y axis points down.
+bool selectionEllipse(const RenderTarget& t,const GaussianData& data,uint32_t i,
+                      vec4 world,float scale,float minSize,vec2& axis,vec2& radii) {
+    const vec4 q=data.quaternion[i];
+    const vec3 s=data.scale[i];
+    mat3 r=glm::mat3_cast(quat(q.x,q.y,q.z,q.w));
+    r[0]*=s.x;
+    r[1]*=s.y;
+    r[2]*=s.z;
+    const vec4 p=t.view*world;
+    const float fx=.5f*t.width*t.proj[0][0],fy=.5f*t.height*t.proj[1][1];
+    const bool ortho=t.projectionMode==PROJECTION_ORTHOGRAPHIC;
+    const float z=ortho ? 1.f : p.z;
+    const mat3 m=transpose(mat3(t.view*data.transform)*r);
+    const vec3 jx=m*vec3(fx/z,0.f,ortho ? 0.f : -fx*p.x/(z*z));
+    const vec3 jy=m*vec3(0.f,fy/z,ortho ? 0.f : -fy*p.y/(z*z));
+    const float a=dot(jx,jx)+.3f,b=-dot(jx,jy),d=dot(jy,jy)+.3f;
+    const float halfTrace=.5f*(a+d),diff=.5f*(a-d);
+    const float term=sqrt(max(0.f,diff*diff+b*b));
+    const float major=halfTrace+term,minor=max(0.f,halfTrace-term);
+    const float pixels=sqrt(8.f*major);
+    if (!(pixels>=minSize)) return false;
+    // Choose the better-conditioned form, including axis-aligned splats.
+    axis=a>=d ? vec2(major-d,b) : vec2(b,major-a);
+    axis=dot(axis,axis)>0.f ? normalize(axis) : vec2(1.f,0.f);
+    radii=scale*vec2(min(pixels,MAX_SCREENSPACE_SPLATSIZE),
+                     min(sqrt(8.f*minor),MAX_SCREENSPACE_SPLATSIZE));
+    return true;
+}
+
+bool spatialHit(const RenderTarget& t,const GaussianData& data,uint32_t i,
+                const SpatialShape& shape,float splatScale) {
+    const vec4 world=data.transform*vec4(data.position[i],1.f);
+    if (shape.kind==ShapeKind::Sphere)
+        return insideSphere(shape,world.x,world.y,world.z);
+    const vec4 clip=t.proj*(t.view*world);
+    ScreenPoint p;
+    if (!projectedCenter(clip.x,clip.y,clip.w,t.width,t.height,p)) return false;
+    const bool rectangle=shape.kind==ShapeKind::Rectangle;
+    const bool inside=rectangle && insideRectangle(p,shape.points[0],shape.points[1]);
+    if (rectangle && (inside || !shape.border)) return inside;
+    vec2 axis{1,0},radii{0,0};
+    if ((shape.border || shape.minSplatSizePx>0) &&
+        !selectionEllipse(t,data,i,world,splatScale,shape.minSplatSizePx,axis,radii)) return false;
+    if (shape.border && !rectangle) radii+=vec2(shape.radius);
+    // A point lies in the projected ellipse iff it lies within the unit disk
+    // after this transform. A brush expands both radii as in the desktop tool.
+    auto local=[&](ScreenPoint pt) -> ScreenPoint {
+        const float x=pt.x-p.x,y=pt.y-p.y;
+        if (!shape.border) return {x,y};
+        return {(axis.x*x+axis.y*y)/max(1e-6f,radii.x),
+                (axis.x*y-axis.y*x)/max(1e-6f,radii.y)};
+    };
+    if (rectangle) {
+        const auto a=shape.points[0],b=shape.points[1];
+        const auto tl=local(a),tr=local({b.x,a.y}),br=local(b),bl=local({a.x,b.y});
+        return touchesSegment(tl,tr,1.f) || touchesSegment(tr,br,1.f) ||
+               touchesSegment(br,bl,1.f) || touchesSegment(bl,tl,1.f);
+    }
+    const float radius=shape.border ? 1.f : shape.radius;
+    ScreenPoint prev=local(shape.points[0]);
+    if (shape.count==1) return touchesSegment(prev,prev,radius);
+    for (unsigned n=1;n<shape.count;++n) {
+        const auto next=local(shape.points[n]);
+        if (touchesSegment(prev,next,radius)) return true;
+        prev=next;
+    }
+    return false;
+}
+} // namespace
+
 extern "C" __global__
-void kernel_rectselect(
-	CommonLaunchArgs args, 
-	RenderTarget target,
-	GaussianData model,
-	RectSelect rect,
-	bool apply,
-	uint32_t* splatmask
-){
-	auto grid = cg::this_grid();
-	auto block = cg::this_thread_block();
-	uint32_t index = grid.thread_rank();
+void kernel_spatial_hits(RenderTarget target,GaussianData model,
+                         const __grid_constant__ splat_editor::SpatialShape shape,float splatScale,
+                         splat_editor::SpatialMode mode,uint32_t* plan,bool accumulate,bool preview) {
+    using namespace splat_editor;
+    const uint32_t i=blockIdx.x*blockDim.x+threadIdx.x;
+    const bool valid=i<model.count;
+    const uint32_t old=valid ? model.flags[i] : 0;
+    const bool previous=valid && accumulate && (plan[2+i/32]&(1u<<(i%32)));
+    const bool hit=valid && (mode==SpatialMode::Restore || !(old&FLAGS_DELETED)) &&
+                   (previous || spatialHit(target,model,i,shape,splatScale));
+    if (plan) {
+        const uint32_t hits=__ballot_sync(0xffffffffu,hit);
+        if (!(i&31u) && valid) plan[2+i/32]=hits;
+    }
+    if (preview && valid) {
+        uint32_t flags=old&~(FLAGS_HIGHLIGHTED|FLAGS_HIGHLIGHTED_NEGATIVE);
+        if (hit) flags|=mode==SpatialMode::Subtract ? FLAGS_HIGHLIGHTED_NEGATIVE : FLAGS_HIGHLIGHTED;
+        else if ((mode==SpatialMode::Replace || mode==SpatialMode::Intersect) && (old&FLAGS_SELECTED))
+            flags|=FLAGS_HIGHLIGHTED_NEGATIVE;
+        if (flags!=old) model.flags[i]=flags;
+    }
+}
 
-	if(index >= model.count) return;
-
-	// handle selection / deselection
-	mat4 transform = target.proj * target.view;
-
-	uint32_t flags = model.flags[index];
-	uint32_t newFlags = flags;
-	vec3 pos = model.position[index];
-	vec3 worldPos = vec3(model.transform * vec4(pos, 1.0f));
-
-	vec4 ndc = transform * vec4(worldPos, 1.0f);
-	vec2 imgCoords = vec2(
-		(0.5f * (ndc.x / ndc.w) + 0.5f) * target.width,
-		(0.5f * (ndc.y / ndc.w) + 0.5f) * target.height
-	);
-
-	bool isDeleted = model.flags[index] & FLAGS_DELETED;
-	if(isDeleted) return;
-
-	auto intersectsPoint = [&](vec2 point, vec2 min, vec2 max) -> bool {
-		bool insideX = point.x > min.x && point.x < max.x;
-		bool insideY = point.y > min.y && point.y < max.y;
-		// insideY = point.y < max.y;
-
-		// return insideY;
-		return insideX && insideY;
-	};
-
-	auto intersectsCenter = [&]() -> bool {
-		bool intersectsX = imgCoords.x > min(rect.start.x, rect.end.x) && imgCoords.x < max(rect.start.x, rect.end.x);
-		bool intersectsY = imgCoords.y > min(rect.start.y, rect.end.y) && imgCoords.y < max(rect.start.y, rect.end.y);
-		bool intersects = intersectsX && intersectsY;
-
-		return intersects;
-	};
-
-	auto intersectsBorder = [&](int index) -> bool {
-		mat4 world = model.transform;
-		mat4 view = target.view;
-		mat4 proj = target.proj;
-		mat4 worldView = view * world;
-		mat4 worldViewProj = proj * view * world;
-
-		vec3 splatPos = model.position[index];
-		vec4 worldPos = world * vec4(splatPos, 1.0f);
-		vec4 viewPos = view * worldPos;
-		vec4 ndc = proj * viewPos;
-
-		ndc.x = ndc.x / ndc.w;
-		ndc.y = ndc.y / ndc.w;
-		ndc.z = ndc.z / ndc.w;
-
-		if(ndc.w <= 0.0f) return false;
-		if(ndc.x < -1.1f || ndc.x >  1.1f) return false;
-		if(ndc.y < -1.1f || ndc.y >  1.1f) return false;
-
-		vec4 quat = model.quaternion[index];
-		mat3 rotation = glm::mat3_cast(glm::quat(quat.x, quat.y, quat.z, quat.w));
-
-		mat3 scale = mat3(1.0f);
-		scale[0][0] = model.scale[index].x;
-		scale[1][1] = model.scale[index].y;
-		scale[2][2] = model.scale[index].z;
-
-		mat3 cov3D = rotation * scale * scale * transpose(rotation);
-
-		vec2 focal = vec2(
-			proj[0][0] * target.width * 0.5f,
-			proj[1][1] * target.height * 0.5f
-		);
-		float s = 1.0f / (viewPos.z * viewPos.z);
-		mat3 J = mat3(
-			focal.x / viewPos.z   , 0.0f                  , -(focal.x * viewPos.x) * s,
-			0.0f                  , focal.y / viewPos.z   , -(focal.y * viewPos.y) * s,
-			0.0f                  , 0.0f                  , 0.0f
-		);
-
-		mat3 W = transpose(mat3(worldView));
-		mat3 T = W * J;
-
-		mat3 cov2Dm = transpose(T) * cov3D * T;
-		cov2Dm[0][0] += 0.2f;
-		cov2Dm[1][1] += 0.2f;
-
-		vec3 cov2Dv = vec3(cov2Dm[0][0], cov2Dm[0][1], cov2Dm[1][1]);
-
-		float a = cov2Dv.x;
-		float d = cov2Dv.z;
-		float b = cov2Dv.y;
-		float D = a * d - b * b;
-		float trace = a + d;
-		float traceOver2 = 0.5f * trace;
-		float term2 = sqrt(max(0.05f, traceOver2 * traceOver2 - D));
-		float eigenValue1 = traceOver2 + term2;
-		float eigenValue2 = traceOver2 - term2;
-		eigenValue1 = max(eigenValue1, 0.0f);
-		eigenValue2 = max(eigenValue2, 0.0f);
-
-		vec2 eigenVector1 = normalize(vec2(b, eigenValue1 - a));
-		vec2 eigenVector2 = vec2(eigenVector1.y, -eigenVector1.x);
-
-		float splatScale = args.uniforms.splatSize;
-		const float sqrt8 = sqrt(8.0f);
-
-		vec2 basisVector1 = eigenVector1 * splatScale * min(sqrt8 * sqrt(eigenValue1), MAX_SCREENSPACE_SPLATSIZE);
-		vec2 basisVector2 = eigenVector2 * splatScale * min(sqrt8 * sqrt(eigenValue2), MAX_SCREENSPACE_SPLATSIZE);
-
-		vec2 pixelCoord = {
-			((ndc.x) * 0.5f + 0.5f) * target.width,
-			((ndc.y) * 0.5f + 0.5f) * target.height
-		};
-
-		vec2 lower = {
-			min(rect.start.x, rect.end.x),
-			min(rect.start.y, rect.end.y),
-		};
-		vec2 upper = {
-			max(rect.start.x, rect.end.x),
-			max(rect.start.y, rect.end.y),
-		};
-		
-		int numSegments = (length(basisVector1) + length(basisVector2)) / 10;
-		
-		// assert safe limits
-		numSegments = clamp(numSegments, 0, 100);
-
-		for(int i = 0; i < numSegments; i++){
-			float u = 2.0f * 3.1415f * float(i) / float(numSegments);
-
-			float wx = cos(u);
-			float wy = sin(u);
-
-			vec2 point = pixelCoord + basisVector1 * wx + basisVector2 * wy;
-
-			if(intersectsPoint(point, lower, upper)) return true;
-		}
-
-		if(intersectsPoint(pixelCoord, lower, upper)) return true;
-
-		return false;
-
-	};
-
-	if(rect.active && rect.startpos_specified){
-
-		bool intersects = false;
-		if(args.brush.intersectionmode == BRUSH_INTERSECTION_CENTER){
-			intersects = intersectsCenter();
-		}else if(args.brush.intersectionmode == BRUSH_INTERSECTION_BORDER){
-			intersects = intersectsBorder(index);
-		}
-
-		if(intersects){
-			if(apply){
-				if(rect.unselecting){
-					newFlags = newFlags & (~FLAGS_SELECTED);
-				}else{
-					newFlags = newFlags | FLAGS_SELECTED;
-				}
-
-			}else if(rect.unselecting){
-				newFlags = newFlags | FLAGS_HIGHLIGHTED_NEGATIVE;
-			}else{
-				newFlags = newFlags | FLAGS_HIGHLIGHTED;
-			}
-		}else{
-			newFlags = newFlags & (~FLAGS_HIGHLIGHTED);
-			newFlags = newFlags & (~FLAGS_HIGHLIGHTED_NEGATIVE);
-		}
-	}
-
-	if(apply){
-		newFlags = newFlags & (~FLAGS_HIGHLIGHTED);
-		newFlags = newFlags & (~FLAGS_HIGHLIGHTED_NEGATIVE);
-	}
-
-	bool wasSelected = flags & FLAGS_SELECTED;
-	bool isSelected = newFlags & FLAGS_SELECTED;
-
-	if(model.flags[index] != newFlags){
-		model.flags[index] = newFlags;
-	}
+// Convert the union of hits to the exact immutable XOR mask in place. All
+// lanes participate in the ballots, including a partial final word.
+extern "C" __global__
+void kernel_plan_spatial(uint32_t* flags,uint32_t count,splat_editor::SpatialMode mode,
+                         uint32_t bits,uint32_t* plan,uint32_t* clear) {
+    const uint32_t i=blockIdx.x*blockDim.x+threadIdx.x;
+    const uint32_t old=i<count ? flags[i] : 0;
+    const bool hit=i<count && (plan[2+i/32]&(1u<<(i%32)));
+    const uint32_t delta=i<count ? splat_editor::spatialDelta(mode,old,hit,FLAGS_SELECTED,FLAGS_DELETED) : 0;
+    const uint32_t next=old^delta;
+    if (i<count && (old&(FLAGS_HIGHLIGHTED|FLAGS_HIGHLIGHTED_NEGATIVE)))
+        flags[i]=old&~(FLAGS_HIGHLIGHTED|FLAGS_HIGHLIGHTED_NEGATIVE);
+    const uint32_t changed=__ballot_sync(0xffffffffu,delta&bits);
+    const uint32_t selected=__ballot_sync(0xffffffffu,(next&(FLAGS_SELECTED|FLAGS_DELETED))==FLAGS_SELECTED);
+    const uint32_t deselected=__ballot_sync(0xffffffffu,delta&FLAGS_SELECTED);
+    if (!(i&31u) && i<count) {
+        plan[2+i/32]=changed;
+        if (changed) atomicAdd(plan,__popc(changed));
+        if (selected) atomicAdd(plan+1,__popc(selected));
+        if (clear) {
+            clear[2+i/32]=deselected;
+            if (deselected) atomicAdd(clear,__popc(deselected));
+            if (deselected&~changed) atomicAdd(clear+1,__popc(deselected&~changed));
+        }
+    }
 }
 
 extern "C" __global__
@@ -696,164 +629,6 @@ void kernel_clear_highlighting(CommonLaunchArgs args, GaussianData model){
 }
 
 
-
-extern "C" __global__
-void kernel_select_sphere(
-	CommonLaunchArgs args, 
-	GaussianData model,
-	vec3 spherePos,
-	float radius,
-	uint32_t* splatmask
-){
-	auto grid = cg::this_grid();
-	auto block = cg::this_thread_block();
-
-	int index = grid.thread_rank();
-
-	if(index >= model.count) return;
-
-	bool intersectionMode = BRUSH_INTERSECTION_CENTER;
-	intersectionMode = BRUSH_INTERSECTION_BORDER;
-	intersectionMode = BRUSH_INTERSECTION_CENTER;
-
-	// spherePos = {0.0f, 0.0f, 0.0f};
-	// radius = 1.0f;
-
-	if(intersectionMode == BRUSH_INTERSECTION_CENTER){
-		vec3 pos = model.position[index];
-		pos = vec3(model.transform * vec4{pos.x, pos.y, pos.z, 1.0f});
-
-		float d = length(spherePos - pos);
-
-		uint32_t flags = model.flags[index];
-
-		if(d < radius){
-			model.flags[index] = flags | FLAGS_HIGHLIGHTED;
-
-			if(args.mouseEvents.isLeftDown){
-				bool alreadySelected = flags & FLAGS_SELECTED;
-
-				if(!alreadySelected){
-					model.flags[index] = flags | FLAGS_SELECTED;
-
-					if(splatmask){
-						setBit(splatmask, index);
-					}
-				}
-			}
-		}else{
-			uint32_t newFlags = flags & ~FLAGS_HIGHLIGHTED;
-
-			if(flags != newFlags){
-				model.flags[index] = newFlags;
-			}
-		}
-	}else if(intersectionMode == BRUSH_INTERSECTION_BORDER){
-		vec3 pos = model.position[index];
-		vec3 worldPos = vec3(model.transform * vec4(pos, 1.0f));
-
-		vec4 quat = model.quaternion[index];
-		mat3 rotation = glm::mat3_cast(glm::quat(quat.x, quat.y, quat.z, quat.w));
-		// mat4 rot4;
-		mat4 rot4 = mat4(rotation);
-		rot4[3][3] = 1.0f;
-		vec3 scale = model.scale[index];
-
-		{ // apply the splat model's transformation
-
-			vec3 d_scale;
-			glm::quat d_rotation;
-			vec3 d_translation;
-			vec3 d_skew;
-			vec4 d_perspective;
-			glm::decompose(model.transform, d_scale, d_rotation, d_translation, d_skew, d_perspective);
-			d_rotation = glm::conjugate(d_rotation);
-
-			// glm::quat q = glm::quat(quat.x, quat.y, quat.z, quat.w);
-			// q = d_rotation * q;
-
-			// rotation = glm::mat3_cast(q);
-			// rot4 = mat4(rotation);
-			// rot4[3][3] = 1.0f;
-
-			scale = scale * d_scale;
-		}
-
-		vec3 dx = /** world * **/ rot4 * vec4{scale.x, 0.0f, 0.0f, 0.0f};
-		vec3 dy = /** world * **/ rot4 * vec4{0.0f, scale.y, 0.0f, 0.0f};
-		vec3 dz = /** world * **/ rot4 * vec4{0.0f, 0.0f, scale.z, 0.0f};
-
-		dx = {abs(dx.x), abs(dx.y), abs(dx.z)};
-		dy = {abs(dy.x), abs(dy.y), abs(dy.z)};
-		dz = {abs(dz.x), abs(dz.y), abs(dz.z)};
-
-		vec3 size = {
-			max(max(dx.x, dy.x), dz.x),
-			max(max(dx.y, dy.y), dz.y),
-			max(max(dx.z, dy.z), dz.z),
-		};
-
-		float d = length(spherePos - worldPos);
-
-		auto intersect = [](vec3 point, vec3 splatPos, vec3 basisVector1, vec3 basisVector2, vec3 basisVector3) -> bool{
-
-			float a = length(basisVector1);
-			float b = length(basisVector2);
-			float c = length(basisVector3);
-
-			vec3 pFrag = point - splatPos;
-			float sA = dot(normalize(basisVector1), pFrag) / a;
-			float sB = dot(normalize(basisVector2), pFrag) / b;
-			float sC = dot(normalize(basisVector3), pFrag) / c;
-
-			float w = sqrt(sA * sA + sB * sB + sC * sC);
-
-			return w < 1.0f;
-		};
-		
-		vec3 basisVector1 = vec3{1.0f, 0.0f, 0.0f} * size.x * 2.8f;
-		vec3 basisVector2 = vec3{0.0f, 1.0f, 0.0f} * size.y * 2.8f;
-		vec3 basisVector3 = vec3{0.0f, 0.0f, 1.0f} * size.z * 2.8f;
-
-		// float diag = radius * 2.0f;
-		float a = length(basisVector1);
-		float b = length(basisVector2);
-		float c = length(basisVector3);
-		float a_outer = (a + radius);
-		float b_outer = (b + radius);
-		float c_outer = (c + radius);
-
-		bool intersects = intersect(spherePos, worldPos, 
-			a_outer * basisVector1 / a, 
-			b_outer * basisVector2 / b, 
-			c_outer * basisVector3 / c
-		);
-
-		uint32_t flags = model.flags[index];
-
-		if(intersects){
-			model.flags[index] = model.flags[index] | FLAGS_HIGHLIGHTED;
-
-			if(args.mouseEvents.isLeftDown){
-				bool alreadySelected = model.flags[index] & FLAGS_SELECTED;
-
-				if(!alreadySelected){
-					model.flags[index] = model.flags[index] | FLAGS_SELECTED;
-
-					if(splatmask){
-						setBit(splatmask, index);
-					}
-				}
-			}
-		}else{
-			uint32_t newFlags = flags & ~FLAGS_HIGHLIGHTED;
-
-			if(flags != newFlags){
-				model.flags[index] = newFlags;
-			}
-		}
-	}
-}
 
 extern "C" __global__
 void kernel_paint_sphere(
@@ -1102,36 +877,6 @@ void kernel_set_selection(
 }
 
 extern "C" __global__
-void kernel_swap_selection(
-	GaussianData model,
-	uint32_t* selectionMask
-){
-	auto grid = cg::this_grid();
-	int splatIndex = grid.thread_rank();
-	if(splatIndex >= model.count) return;
-
-	uint32_t flags = model.flags[splatIndex];
-
-	bool selected_model = flags & FLAGS_SELECTED;
-	bool selected_mask = getBit(selectionMask, splatIndex);
-
-	// set model's flags
-	uint32_t newFlags = flags;
-	newFlags = newFlags & ~FLAGS_SELECTED;
-	if(selected_mask){
-		newFlags = newFlags | FLAGS_SELECTED;
-	}
-	model.flags[splatIndex] = newFlags;
-	
-	// set mask's bit
-	if(selected_model){
-		setBit(selectionMask, splatIndex);
-	}else{
-		clearBit(selectionMask, splatIndex);
-	}
-}
-
-extern "C" __global__
 void kernel_select_masked(
 	GaussianData model,
 	uint32_t* selectionMask
@@ -1243,288 +988,6 @@ void kernel_undelete_masked(
 		model.flags[splatIndex] = flags;
 	}
 }
-
-extern "C" __global__
-void kernel_brushselect(
-	CommonLaunchArgs args, 
-	RenderTarget target, 
-	GaussianData model,
-	uint32_t* selectionMask
-){
-	auto grid = cg::this_grid();
-	auto block = cg::this_thread_block();
-
-	int splatIndex = grid.thread_rank();
-
-	if(splatIndex >= model.count) return;
-
-	auto& mouse = args.mouseEvents;
-
-	uint64_t t_start = nanotime();
-
-	// prepare rays
-	vec3 origin = vec3(inverse(target.view) * vec4(0.0, 0.0, 0.0, 1.0));
-
-	vec4 dir_00_projspace = vec4{-1.0f, -1.0f, 1.0f, 1.0f};
-	vec4 dir_01_projspace = vec4{-1.0f,  1.0f, 1.0f, 1.0f};
-	vec4 dir_10_projspace = vec4{ 1.0f, -1.0f, 1.0f, 1.0f};
-	vec4 dir_11_projspace = vec4{ 1.0f,  1.0f, 1.0f, 1.0f};
-
-	float right = 1.0f / target.proj[0][0];
-	float up = 1.0f / target.proj[1][1];
-	vec4 dir_00_worldspace = inverse(target.view) * vec4(-right, -up, -1.0f, 1.0f);
-	vec4 dir_01_worldspace = inverse(target.view) * vec4(-right,  up, -1.0f, 1.0f);
-	vec4 dir_10_worldspace = inverse(target.view) * vec4( right, -up, -1.0f, 1.0f);
-	vec4 dir_11_worldspace = inverse(target.view) * vec4( right,  up, -1.0f, 1.0f);
-
-	auto getRayDir = [&](float u, float v){
-		float A_00 = (1.0f - u) * (1.0f - v);
-		float A_01 = (1.0f - u) *         v;
-		float A_10 =         u  * (1.0f - v);
-		float A_11 =         u  *         v;
-
-		vec3 dir = (
-			A_00 * dir_00_worldspace +
-			A_01 * dir_01_worldspace +
-			A_10 * dir_10_worldspace +
-			A_11 * dir_11_worldspace - vec4(origin, 1.0));
-		dir = normalize(dir);
-
-		return dir;
-	};
-
-
-	vec3 brushPos = args.state->hovered_pos;
-	float distToPos = length(origin - brushPos);
-
-	// handle selection / deselection
-	mat4 viewProj = target.proj * target.view;
-
-	uint32_t oldFlags = model.flags[splatIndex];
-	uint32_t newFlags = oldFlags;
-	vec3 pos = model.position[splatIndex];
-
-	vec3 worldPos = vec3(model.transform * vec4(pos, 1.0f));
-
-	float u = float(mouse.pos_x) / target.width;
-	float v = float(mouse.pos_y) / target.height;
-	vec3 dir = getRayDir(u, v);
-
-	vec3 camToPoint = worldPos - origin;
-
-	float t = glm::dot(dir, camToPoint);
-
-	vec3 pointOnLine = origin + t * dir;
-	float pointToLineDistance = length(pointOnLine - worldPos);
-
-	vec4 ndc = viewProj * vec4(worldPos, 1.0f);
-	vec2 imgCoords = vec2(
-		(0.5f * (ndc.x / ndc.w) + 0.5f) * target.width,
-		(0.5f * (ndc.y / ndc.w) + 0.5f) * target.height
-	);
-
-
-	vec2 mpos = vec2(args.mouseEvents.pos_x, args.mouseEvents.pos_y);
-	float d = length(imgCoords - mpos);
-
-	if(t < 0.0f){
-		d = Infinity;
-	}
-
-	bool splatIntersectsBrush = false;
-
-	if(args.brush.intersectionmode == BRUSH_INTERSECTION_CENTER){
-		// INTERSECTION VIA SPLAT POSITION
-		splatIntersectsBrush = d < args.brush.size;
-	}else if(args.brush.intersectionmode == BRUSH_INTERSECTION_BORDER){
-		// INTERSECTION VIA SPLAT BOUNDARY
-		if(d < args.brush.size){
-			// fast path
-			splatIntersectsBrush = true;
-		}else{
-			mat4 world = model.transform;
-			mat4 view = target.view;
-			mat4 proj = target.proj;
-			mat4 worldView = view * world;
-			mat4 worldViewProj = proj * view * world;
-
-			vec4 worldPos = world * vec4(pos, 1.0f);
-			vec4 viewPos = view * worldPos;
-			vec4 ndc = proj * viewPos;
-			vec4 quat = model.quaternion[splatIndex];
-			mat3 rotation = glm::mat3_cast(glm::quat(quat.x, quat.y, quat.z, quat.w));
-			mat3 scale = mat3(1.0f);
-			scale[0][0] = model.scale[splatIndex].x;
-			scale[1][1] = model.scale[splatIndex].y;
-			scale[2][2] = model.scale[splatIndex].z;
-
-			ndc.x = ndc.x / ndc.w;
-			ndc.y = ndc.y / ndc.w;
-			ndc.z = ndc.z / ndc.w;
-
-			if(ndc.w < 0.0f) return;
-			if(ndc.x < -1.0f || ndc.x >  1.0f) return;
-			if(ndc.y < -1.0f || ndc.y >  1.0f) return;
-
-			mat3 cov3D = rotation * scale * scale * transpose(rotation);
-
-			vec2 focal = vec2(
-				proj[0][0] * target.width * 0.5f,
-				proj[1][1] * target.height * 0.5f
-			);
-			float s = 1.0f / (viewPos.z * viewPos.z);
-			mat3 J = mat3(
-				focal.x / viewPos.z   , 0.0f                  , -(focal.x * viewPos.x) * s,
-				0.0f                  , focal.y / viewPos.z   , -(focal.y * viewPos.y) * s,
-				0.0f                  , 0.0f                  , 0.0f
-			);
-
-			mat3 W = transpose(mat3(worldView));
-			mat3 T = W * J;
-
-			mat3 cov2Dm = transpose(T) * cov3D * T;
-			cov2Dm[0][0] += 0.3f;
-			cov2Dm[1][1] += 0.3f;
-
-			vec3 cov2Dv = vec3(cov2Dm[0][0], cov2Dm[0][1], cov2Dm[1][1]);
-
-			float a = cov2Dv.x;
-			float d = cov2Dv.z;
-			float b = cov2Dv.y;
-			float D = a * d - b * b;
-			float trace = a + d;
-			float traceOver2 = 0.5f * trace;
-			float term2 = sqrt(max(0.05f, traceOver2 * traceOver2 - D));
-			float eigenValue1 = traceOver2 + term2;
-			float eigenValue2 = traceOver2 - term2;
-
-
-			// // clip tiny gaussians
-			// if(eigenValue1 < 0.05f) return;
-			// if(eigenValue2 < 0.05f) return;
-
-			// if(args.uniforms.makePoints){
-			// 	if(eigenValue1 < 0.105f) return;
-			// 	if(eigenValue2 < 0.105f) return;
-			// }
-
-			vec2 eigenVector1 = normalize(vec2(b, eigenValue1 - a));
-			vec2 eigenVector2 = vec2(eigenVector1.y, -eigenVector1.x);
-
-			float splatScale = args.uniforms.splatSize;
-			const float sqrt8 = sqrt(8.0f);
-			float pixels_a = sqrt8 * sqrt(eigenValue1);
-			float pixels_b = sqrt8 * sqrt(eigenValue2);
-			vec2 basisVector1 = eigenVector1 * splatScale * min(pixels_a, MAX_SCREENSPACE_SPLATSIZE);
-			vec2 basisVector2 = eigenVector2 * splatScale * min(pixels_b, MAX_SCREENSPACE_SPLATSIZE);
-
-			{ 
-				float diag = args.brush.size * 2.0f;
-				float a = length(basisVector1);
-				float b = length(basisVector2);
-				float a_outer = (a + diag / 2);
-				float b_outer = (b + diag / 2);
-
-				splatIntersectsBrush = intersection_point_splat(mpos, imgCoords, 
-					a_outer * basisVector1 / a, 
-					b_outer * basisVector2 / b
-				);
-			}
-
-			if(pixels_a < args.brush.minSplatSize && pixels_b < args.brush.minSplatSize){
-				splatIntersectsBrush = false;
-			}
-		
-		}
-	}
-
-	if(splatIntersectsBrush){
-		newFlags = newFlags | FLAGS_HIGHLIGHTED;
-	}else{
-		newFlags = newFlags & (~FLAGS_HIGHLIGHTED);
-	}
-
-	if(args.brush.mode == BRUSHMODE::SELECT){
-		bool isSelected = splatIntersectsBrush && args.mouseEvents.isLeftDown;
-
-		if(isSelected){
-			newFlags = newFlags | FLAGS_SELECTED;
-		}
-	}else if(args.brush.mode == BRUSHMODE::REMOVE_FLAGS){
-		bool isSelected = splatIntersectsBrush && args.mouseEvents.isLeftDown;
-
-		if(isSelected){
-			newFlags = newFlags & (~0b1001);
-		}
-	}else if(args.brush.mode == BRUSHMODE::ERASE){
-		bool isSelected = splatIntersectsBrush && args.mouseEvents.isLeftDown;
-		bool wasSelected = (newFlags & FLAGS_DELETED);
-
-		if(!wasSelected && isSelected){
-			newFlags = newFlags | FLAGS_DELETED;
-			uint32_t maskIndex = splatIndex / 32;
-			uint32_t bitIndex = splatIndex % 32;
-			uint32_t mask = 1 << bitIndex;
-
-			if(selectionMask){
-				atomicOr(&selectionMask[maskIndex], mask);
-			}
-		}
-	}else if(args.brush.mode == BRUSHMODE::MULTIPLY){
-
-		// if(splatIntersectsBrush){
-		// 	vec4 color = model.color_painting[splatIndex];
-		// 	// uint16_t* rgba = (uint16_t*)&color;
-		// 	color.r = color.r * 0.98f;
-		// 	color.g = color.g * 0.98f;
-		// 	color.b = color.b * 0.98f;
-
-		// 	model.color_painting[splatIndex] = color;
-		// }
-	}else if(args.brush.mode == BRUSHMODE::ADD){
-
-		// if(splatIntersectsBrush){
-		// 	vec4 color = model.color_painting[splatIndex];
-		// 	// uint16_t* rgba = (uint16_t*)&color;
-		// 	// rgba[0] = clamp(rgba[0] + 1, 0, 65535);
-		// 	// rgba[1] = clamp(rgba[1] + 1, 0, 65535);
-		// 	// rgba[2] = clamp(rgba[2] + 1, 0, 65535);
-		// 	color.r = clamp(color.r + 0.01f, 0.0f, 1.0f);
-		// 	color.g = clamp(color.g + 0.01f, 0.0f, 1.0f);
-		// 	color.b = clamp(color.b + 0.01f, 0.0f, 1.0f);
-
-		// 	model.color_painting[splatIndex] = color;
-		// }
-	}else{
-		// flag = flag & (~0b110);
-		newFlags = newFlags & ~FLAGS_HIGHLIGHTED;
-		newFlags = newFlags & ~FLAGS_HIGHLIGHTED_NEGATIVE;
-	}
-
-	model.flags[splatIndex] = newFlags;
-
-	bool wasSelected = oldFlags & FLAGS_SELECTED;
-	bool isSelected = newFlags & FLAGS_SELECTED;
-
-	if(isSelected && !wasSelected){
-		if(selectionMask){
-			setBit(selectionMask, splatIndex);
-		}
-		atomicAdd(&args.state->numSelectedSplats, 1);
-	}else if(!isSelected && wasSelected){
-		// uint32_t maskIndex = splatIndex / 32;
-		// uint32_t bitIndex = splatIndex % 32;
-		// uint32_t mask = 1 << bitIndex;
-
-		if(selectionMask){
-			// atomicAnd(&selectionMask[maskIndex], ~mask);
-			clearBit(selectionMask, splatIndex);
-		}
-		atomicSub(&args.state->numSelectedSplats, 1);
-	}
-}
-
-
 
 extern "C" __global__
 void kernel_compute_boundingbox2(CommonLaunchArgs args, GaussianData model, Box3& box, bool onlySelected){

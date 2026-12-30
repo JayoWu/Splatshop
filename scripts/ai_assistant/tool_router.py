@@ -27,6 +27,9 @@ GROUPS = {
 # Shortcuts keep common requests at zero discovery round trips. The model can
 # still discover any other registered action, including future additions.
 HINTS = (
+    (r"实验会话|experiment session", "experiment_session"),
+    (r"实验快照|高斯快照|(?:experiment|gaussian) snapshot", "experiment_snapshot experiment_session"),
+    (r"应用实验结果|应用候选|apply (?:an? )?(?:experiment|candidate)", "experiment_apply editor_transaction transaction_finish"),
     (r"(?:提交|确认|取消|回滚|放弃).{0,6}事务|(?:accept|discard|finish) (?:the )?(?:provisional )?transaction", "transaction_finish"),
     (r"事务|批量编辑|一次撤销|transaction|batch edit", "editor_transaction"),
     (r"停止任务|取消任务|cancel (?:the )?job", "job_cancel job_state"),
@@ -95,7 +98,7 @@ def helper(name, description, properties):
 
 def hints(text):
     text = text.casefold()
-    yield from re.findall(r"[a-z]+(?:_[a-z]+)+", text)
+    yield from re.findall(r"(?<![a-z0-9_])[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?![a-z0-9_])", text)
     task = object_task(text)
     if task:
         yield from ("viewport_capture", "selector_preview", "selector_state", "selection_state")

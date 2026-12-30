@@ -1,5 +1,6 @@
 #include "editor/GaussianScope.h"
 #include "editor/queries/SelectionEvidence.h"
+#include "render/RenderBackendRegistry.h"
 #include "camera_studio/EditorCameraStudioHost.h"
 #include "ImageLoader.h"
 #include <chrono>
@@ -72,7 +73,8 @@ Json exportViews(SplatEditor& e,const Scope& s,const Json& p,const fs::path& dir
     const auto offsets=p.value("yawDegrees",Json::array({0,-120,120}));
     Json views=Json::array();
     if (offsets.empty()) return views;
-    if (e.settings.splatRenderer!=SPLATRENDERER_3DGS || e.settings.rendermode!=RENDERMODE_COLOR ||
+    if (!splat_render::get(e.settings.splatRenderer).supports(splat_render::CalibratedViews) ||
+        e.settings.rendermode!=RENDERMODE_COLOR ||
         e.settings.enableRaDeGeometry || e.settings.multiView || e.settings.showSolid)
         throw std::runtime_error("Use the single color 3DGS renderer for calibrated views.");
     // draw() shares a depth scratch allocation with the desktop. Rebuild the

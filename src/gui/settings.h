@@ -1,4 +1,6 @@
 
+#include "RenderControls.h"
+
 void SplatEditor::makeSettings(){
 
 	auto editor = SplatEditor::instance;
@@ -14,7 +16,10 @@ void SplatEditor::makeSettings(){
 		}
 		ImGui::SliderFloat("SplatSize", &settings.splatSize, 0.0, 2.0);
 
-		ImGui::Checkbox("Solid", &settings.showSolid);
+		const auto& renderer = splat_render::get(settings.splatRenderer);
+		splat_render::control(renderer.supports(splat_render::Solid) && !settings.enableRaDeGeometry, [&] {
+			ImGui::Checkbox("Solid", &settings.showSolid);
+		});
 		ImGui::SameLine();
 		ImGui::Checkbox("Tiles", &settings.showTiles);
 		ImGui::SameLine();
@@ -25,14 +30,15 @@ void SplatEditor::makeSettings(){
 		ImGui::Text("Mode: "); ImGui::SameLine();
 		ImGui::RadioButton("Color##renermode", &settings.rendermode, RENDERMODE_COLOR); ImGui::SameLine();
 		ImGui::RadioButton("Depth##renermode", &settings.rendermode, RENDERMODE_DEPTH); ImGui::SameLine();
-		ImGui::RadioButton("Tiles##renermode", &settings.rendermode, RENDERMODE_TILES); ImGui::SameLine();
-		ImGui::RadioButton("Heatmap##renermode", &settings.rendermode, RENDERMODE_HEATMAP); ImGui::SameLine();
+		splat_render::control(renderer.supports(splat_render::Heatmap) && !settings.enableRaDeGeometry, [&] {
+			ImGui::RadioButton("Tiles##renermode", &settings.rendermode, RENDERMODE_TILES); ImGui::SameLine();
+			ImGui::RadioButton("Heatmap##renermode", &settings.rendermode, RENDERMODE_HEATMAP);
+		});
+		ImGui::SameLine();
 
-		if(ImGui::Checkbox("RaDe-GS geometry", &settings.enableRaDeGeometry)){
-			settings.showRaDeGeometryPanel = settings.enableRaDeGeometry;
-			if(!settings.enableRaDeGeometry && settings.rendermode == RENDERMODE_NORMAL)
-				settings.rendermode = RENDERMODE_COLOR;
-		}
+		bool rade = settings.enableRaDeGeometry;
+		if(ImGui::Checkbox("RaDe-GS geometry", &rade))
+			splat_render::setRaDe(settings, rade, RENDERMODE_COLOR, true);
 		if(settings.enableRaDeGeometry){
 			ImGui::TextUnformatted("RaDe-GS output:"); ImGui::SameLine();
 			ImGui::RadioButton("RGB##rade-settings", &settings.rendermode, RENDERMODE_COLOR); ImGui::SameLine();

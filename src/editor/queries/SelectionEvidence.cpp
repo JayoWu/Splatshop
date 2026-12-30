@@ -1,5 +1,6 @@
 #include "editor/GaussianScope.h"
 #include "editor/queries/SelectionEvidence.h"
+#include "render/RenderBackendRegistry.h"
 #include <algorithm>
 #include <bit>
 #include <climits>
@@ -76,7 +77,7 @@ std::string scan(const Scope& s,Projection* projection) {
 Json inspectSelection(SplatEditor& e,const Json& p) {
     requireEditableScene(e);
     const auto& t=e.desktopPickTarget;
-    if (e.settings.multiView || e.settings.splatRenderer!=SPLATRENDERER_3DGS ||
+    if (e.settings.multiView || !splat_render::get(e.settings.splatRenderer).supports(splat_render::SelectionEvidence) ||
         !t.framebuffer || t.width<=0 || t.height<=0 || t.projectionMode!=PROJECTION_PERSPECTIVE || t.cameraPreview)
         throw std::runtime_error("Use a rendered single desktop view with the 3DGS renderer.");
     const auto layers=scope(e,p,true);

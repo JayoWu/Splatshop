@@ -1,5 +1,6 @@
 #pragma once
 #include "SelectionRules.h"
+#include "SpatialRules.h"
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -36,4 +37,20 @@ struct SelectionMask {
     std::vector<uint32_t> words;
 };
 void commitSelectionMasks(SplatEditor& editor, std::span<const SelectionMask> masks);
+
+// The desktop can add samples at frame rate. Only commit reads counters,
+// mutates selection/deletion and creates a history entry. Editor API commands
+// use the same stroke with one sample and no transient highlighting.
+class SpatialStroke {
+    struct State;
+    std::unique_ptr<State> state;
+public:
+    SpatialStroke(SplatEditor&,SpatialMode,LayerId layer={});
+    ~SpatialStroke();
+    void sample(const SpatialShape&,bool preview);
+    SelectionResult commit();
+};
+
+// Hover feedback has no history or retained mask. nullptr clears the preview.
+void previewSpatial(SplatEditor&,SpatialMode,const SpatialShape* shape);
 } // namespace splat_editor

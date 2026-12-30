@@ -12,8 +12,10 @@ import time
 import uuid
 
 from . import supervisor
+from .assets import AssetStore
+from .providers import builtin_registry
 from .skills import SkillStore, code_hash, create_environment, folder, name_of
-from .supervisor import clean_env, digest, plain, read, save
+from .supervisor import clean_env, digest, fingerprint, plain, read, save
 
 
 class Lab:
@@ -23,7 +25,17 @@ class Lab:
     Scripts run with user privileges. Only start code you trust.
     """
 
-    def __init__(self, root=None, *, editor=None, python=None, approve=None, assistant=False):
+    def __init__(
+        self,
+        root=None,
+        *,
+        editor=None,
+        python=None,
+        approve=None,
+        assistant=False,
+        asset_root=None,
+        providers=None,
+    ):
         output = root or os.getenv("SPLATSHOP_MCP_OUTPUT_ROOT")
         if not output:
             raise ValueError("Configure SPLATSHOP_MCP_OUTPUT_ROOT for local experiments")
@@ -31,10 +43,34 @@ class Lab:
         self.root = folder(self.output, "splatshop-lab", create=True)
         self.jobs = folder(self.root, "runs", create=True)
         self.skills = SkillStore(self.root)
+        self._asset_root = asset_root or os.getenv("SPLATSHOP_LAB_ASSET_ROOT") or self.output
+        self._assets = None
+        self._providers = providers
         self.editor, self.approve = editor, approve
         self.python = Path(python or os.getenv("SPLATSHOP_LAB_PYTHON") or sys.executable).absolute()
         self._children = {}
         self._assistant = assistant
+
+    @property
+    def providers(self):
+        if self._providers is None:
+            registry = builtin_registry()
+            if root := os.getenv("SPLATSHOP_LAB_PROVIDER_ROOT"):
+                registry.discover(root)
+            self._providers = registry
+        return self._providers
+
+    @property
+    def assets(self):
+        if self._assets is None:
+            self._assets = AssetStore(self.root, self._asset_root)
+        return self._assets
+
+    def _interpreter(self, environment):
+        if not environment:
+            return self.python
+        env = folder(self.root, "envs", name_of(environment))
+        return env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
     def create_environment(self, name):
         return create_environment(self.root, name)
@@ -73,6 +109,107 @@ class Lab:
             raise ValueError("Snapshot mismatch. Use the editor's output root.")
         return target
 
+    def _snapshot(self, snapshot):
+        snapshot = Path(snapshot).resolve(strict=True)
+        if snapshot.parent != self.root / "snapshots":
+            raise ValueError("Use an input snapshot from this workspace")
+        manifest = read(plain(snapshot / "manifest.json"))
+        if manifest.get("format") != "splatshop.rows.v1":
+            raise ValueError("Unknown snapshot format")
+        if plain(snapshot / "rows.bin").stat().st_size != manifest["count"] * manifest["stride"]:
+            raise ValueError("Truncated snapshot")
+        return snapshot, manifest
+
+    def compute(
+        self,
+        capability,
+        *,
+        asset=None,
+        snapshot=None,
+        provider="auto",
+        version=None,
+        device="cpu",
+        environment=None,
+        params=None,
+        timeout=300,
+        max_bytes=1024**3,
+        threads=2,
+        resume=None,
+    ):
+        """Resolve a capability to an approved job. No editor connection is required."""
+        if (asset is None) == (snapshot is None):
+            raise ValueError("Provide exactly one asset reference or snapshot ID")
+        if asset is not None:
+            source, meta = self.assets.resolve(asset)
+            kind, manifest = meta["kind"], None
+            origin = {"asset": asset}
+        else:
+            if isinstance(snapshot, Path) and snapshot.parent == self.root / "snapshots":
+                snapshot = snapshot.name
+            if not isinstance(snapshot, str) or not re.fullmatch("[a-f0-9]{32}", snapshot):
+                raise ValueError("Invalid snapshot ID")
+            source, manifest = self._snapshot(folder(self.root, "snapshots", snapshot))
+            kind, origin = "snapshot", {"snapshot": snapshot}
+        contract, selected = self.providers.resolve(
+            capability,
+            kind,
+            provider=provider,
+            version=version,
+            device=device,
+            environment=environment,
+            available=lambda env: self._interpreter(env).is_file(),
+        )
+        if snapshot is not None:
+            meta = fingerprint(source, kind)
+        environment = environment or selected.environment
+        origin.update(capability=capability, provider=selected.name, version=selected.version)
+        if resume is not None:
+            previous, _, previous_params = self._source(resume)
+            if (
+                previous.get("inputHash") != meta["sha256"]
+                or previous["sha256"] != selected.sha256
+                or previous["origin"] != origin
+                or previous["device"] != device
+                or previous.get("expectedOutput") != contract.output
+                or previous["environment"] != environment
+                or previous["python"] != str(self._interpreter(environment))
+                or previous_params != params
+            ):
+                raise ValueError("Cannot resume with changed input, provider, environment or parameters")
+        return self._launch(
+            source,
+            selected.source(),
+            manifest,
+            params=params,
+            device=device,
+            timeout=timeout,
+            max_bytes=max_bytes,
+            threads=threads,
+            model="",
+            environment=environment,
+            origin=origin,
+            resume=resume,
+            input_kind=kind,
+            input_hash=meta["sha256"],
+            expected_output=contract.output,
+        )
+
+    def register_artifact(self, job, name):
+        """Pin a verified result as a file asset for a subsequent job."""
+        state = self.status(job)
+        artifact = state.get("artifact")
+        if (
+            state["status"] != "succeeded"
+            or not artifact
+            or artifact.get("file") not in ("artifact.bin", "result.json", "candidate.bin")
+        ):
+            raise ValueError("Expected a completed provider artifact")
+        source = plain(self._job(job) / "output" / artifact["file"])
+        summary = fingerprint(source, "file")
+        if summary["sha256"] != artifact["sha256"]:
+            raise ValueError("Provider artifact changed")
+        return self.assets._append(name, "file", summary, job=job, file=artifact["file"])
+
     def start(
         self,
         snapshot,
@@ -88,14 +225,41 @@ class Lab:
         origin=None,
         resume=None,
     ):
-        snapshot = Path(snapshot).resolve(strict=True)
-        if snapshot.parent != self.root / "snapshots":
-            raise ValueError("Use an input snapshot from this workspace")
-        manifest = read(plain(snapshot / "manifest.json"))
-        if manifest.get("format") != "splatshop.rows.v1":
-            raise ValueError("Unknown snapshot format")
-        if plain(snapshot / "rows.bin").stat().st_size != manifest["count"] * manifest["stride"]:
-            raise ValueError("Truncated snapshot")
+        source, manifest = self._snapshot(snapshot)
+        return self._launch(
+            source,
+            code,
+            manifest,
+            params=params,
+            device=device,
+            timeout=timeout,
+            max_bytes=max_bytes,
+            threads=threads,
+            model=model,
+            environment=environment,
+            origin=origin,
+            resume=resume,
+        )
+
+    def _launch(
+        self,
+        source,
+        code,
+        manifest,
+        *,
+        params,
+        device,
+        timeout,
+        max_bytes,
+        threads,
+        model,
+        environment,
+        origin,
+        resume,
+        input_kind="snapshot",
+        input_hash=None,
+        expected_output=None,
+    ):
         if device not in ("cpu", "cuda") or type(timeout) != int or not 1 <= timeout <= 86400:
             raise ValueError("Expected cpu/cuda and a timeout of 1 to 86400 seconds")
         if (
@@ -111,18 +275,12 @@ class Lab:
             params = {}
         if not isinstance(params, dict) or len(json.dumps(params, allow_nan=False)) > 32768:
             raise ValueError("Expected a small parameter object")
-        python = (
-            self.python
-            if not environment
-            else folder(self.root, "envs", name_of(environment))
-            / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-        )
+        python = self._interpreter(environment)
         if not python.is_file():
             raise ValueError("Configure a local Python interpreter")
         spec = dict(
-            input=str(snapshot),
-            stamp=manifest["stamp"],
-            layer=manifest["id"],
+            input=str(source),
+            inputKind=input_kind,
             python=str(python),
             timeout=timeout,
             maxBytes=max_bytes,
@@ -134,6 +292,10 @@ class Lab:
             sha256=code_hash(code),
             created=time.time(),
         )
+        if manifest is not None:
+            spec.update(stamp=manifest["stamp"], layer=manifest["id"])
+        if expected_output is not None:
+            spec.update(expectedOutput=expected_output, inputHash=input_hash)
         if resume:
             previous = self._job(resume)
             if self.status(resume)["status"] not in ("failed", "timed_out", "cancelled", "interrupted"):
@@ -157,7 +319,14 @@ class Lab:
                 # The approved supervisor must survive provider/worker restarts.
                 flags |= subprocess.CREATE_BREAKAWAY_FROM_JOB
             self._children[job] = subprocess.Popen(
-                [sys.executable, "-I", "-B", str(Path(supervisor.__file__).absolute()), str(directory)],
+                [
+                    sys.executable,
+                    "-I",
+                    "-B",
+                    str(Path(supervisor.__file__).absolute()),
+                    str(directory),
+                    supervisor.spec_hash(spec),
+                ],
                 env=clean_env(),
                 cwd=directory,
                 stdin=subprocess.DEVNULL,
@@ -197,6 +366,11 @@ class Lab:
         review = directory / "review.json"
         if review.exists():
             state["review"] = read(review)
+        if "expectedOutput" in spec:
+            state["runtime"] = {
+                k: spec[k]
+                for k in ("environment", "threads", "timeout", "maxBytes", "sha256", "inputHash")
+            }
         return dict(
             id=job,
             created=spec["created"],
@@ -247,6 +421,19 @@ class Lab:
 
     def resume(self, job, *, timeout=None, model=None):
         spec, code, params = self._source(job)
+        if "expectedOutput" in spec:
+            if model is not None:
+                raise ValueError("Cannot change the model of a provider job")
+            return self.compute(
+                **spec["origin"],
+                params=params,
+                device=spec["device"],
+                environment=spec["environment"],
+                timeout=spec["timeout"] if timeout is None else timeout,
+                max_bytes=spec["maxBytes"],
+                threads=spec["threads"],
+                resume=job,
+            )
         return self.start(
             spec["input"],
             code,
@@ -265,7 +452,7 @@ class Lab:
         state = self.status(job)
         if (
             state["status"] != "succeeded"
-            or state["kind"] == "analysis"
+            or state["kind"] not in ("selection", "layer")
             or state.get("review", {}).get("status") in ("pending", "accepted")
         ):
             raise ValueError("Expected an uncommitted candidate")
@@ -315,6 +502,8 @@ class Lab:
         ):
             raise ValueError("Validate the experiment before publishing it")
         spec, code, _ = self._source(job)
+        if spec.get("inputKind", "snapshot") != "snapshot":
+            raise ValueError("Only snapshot scripts can be published as editor skills")
         # Parameters may contain scene IDs or client data. Save only explicitly
         # chosen reusable defaults. Never bundle snapshots or run credentials.
         self._authorize(

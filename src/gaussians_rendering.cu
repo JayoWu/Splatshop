@@ -1681,7 +1681,8 @@ void kernel_render_gaussians_perspectivecorrect(
 	// setup shared memory
 	__shared__ StageData_perspectivecorrect collected_stageData[BLOCK_SIZE];
 	// initialize local storage
-	float min_valid_core_depth = __FLT_MAX__;
+	// Keep the framebuffer's no-hit sentinel when no core fragment writes depth.
+	float min_valid_core_depth = __int_as_float(Infinity);
 	float transmittance_tail = 1.0f;
 	vec4 rgba_premultiplied_tail = vec4(0.0f);
 	FragmentInfo core_fragments[K];

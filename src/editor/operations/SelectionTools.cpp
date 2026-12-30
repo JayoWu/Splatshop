@@ -66,19 +66,21 @@ Json selectionState(SplatEditor& e,const Json& p) {
     return result;
 }
 
-enum class Mode { Replace, Add, Subtract, Intersect };
+SpatialMode selectionMode(const Json& p) {
+    const auto name=p.value("mode","replace");
+    return name=="add" ? SpatialMode::Add : name=="subtract" ? SpatialMode::Subtract :
+           name=="intersect" ? SpatialMode::Intersect : SpatialMode::Replace;
+}
+
 template<class Inside> Json selectWhere(SplatEditor& e,const Json& p,Inside inside) {
-    auto name=p.value("mode","replace");
-    auto mode=name=="add" ? Mode::Add : name=="subtract" ? Mode::Subtract :
-              name=="intersect" ? Mode::Intersect : Mode::Replace;
+    const auto mode=selectionMode(p);
     std::vector<SelectionMask> changes;
     size_t selected=0,affected=0;
     for (auto& s:scope(e,p)) {
         SelectionMask mask{s.layer};
         const auto before=affected;
         visitPositions(s,[&](uint32_t i,bool old,vec3 point) {
-            const bool next=mode==Mode::Replace ? inside(point) : mode==Mode::Add ? old || inside(point) :
-                            mode==Mode::Subtract ? old && !inside(point) : old && inside(point);
+            const bool next=selectedAfter(mode,old,inside(point));
             if (next!=old) {
                 if (mask.words.empty()) mask.words.resize((s.flags.size()+31)/32);
                 mask.words[i/32]|=1u<<(i%32);
@@ -92,62 +94,47 @@ template<class Inside> Json selectWhere(SplatEditor& e,const Json& p,Inside insi
     return {{"selected",selected},{"affected",affected}};
 }
 
-// Both screen tools test projected centers, including occluded Gaussians.
-// Brush strokes cover continuous line segments between supplied coordinates.
-struct Screen {
-    mat4 viewProjection;
-    vec2 size;
-    bool pixels;
-    explicit Screen(SplatEditor& e,const Json& p) : pixels(p.value("units","normalized")=="pixels") {
-        requireEditableScene(e);
-        auto& t=e.desktopPickTarget;
-        if (e.settings.multiView || !t.framebuffer || t.width<=0 || t.height<=0)
-            throw std::runtime_error("Use a rendered single desktop view.");
-        size=vec2(t.width,t.height);
-        viewProjection=t.proj*t.view;
-    }
-    vec2 point(float x,float y) const {
-        if (pixels ? (x>size.x || y>size.y) : (x>1 || y>1))
-            throw std::invalid_argument("Screen point outside viewport.");
-        return pixels ? vec2(x,y) : vec2(x,y)*size;
-    }
-    bool project(vec3 world,vec2& pixel) const {
-        auto clip=viewProjection*vec4(world,1.f);
-        if (!(clip.w>0 && std::abs(clip.x)<=clip.w && std::abs(clip.y)<=clip.w)) return false;
-        pixel=vec2(.5f+.5f*clip.x/clip.w,.5f-.5f*clip.y/clip.w)*size;
-        return true;
-    }
-};
-
-Json brush(SplatEditor& e,const Json& p) {
-    Screen screen(e,p);
-    struct Segment { vec2 a,delta,lo,hi; float inverseLength2; };
-    std::vector<Segment> stroke;
-    float radius=p.at("radiusPx");
-    vec2 prev(0);
-    for (const auto& v:p.at("points")) {
-        auto point=screen.point(v.at(0),v.at(1));
-        if (stroke.empty()) prev=point;
-        vec2 delta=point-prev;
-        float length2=glm::dot(delta,delta);
-        stroke.push_back({prev,delta,glm::min(prev,point)-radius,glm::max(prev,point)+radius,
-                          length2>0 ? 1.f/length2 : 0.f});
-        prev=point;
-    }
-    return selectWhere(e,p,[&](vec3 world){
-        vec2 px;
-        if (!screen.project(world,px)) return false;
-        for (auto& s:stroke) {
-            if (px.x<s.lo.x || px.y<s.lo.y || px.x>s.hi.x || px.y>s.hi.y) continue;
-            vec2 delta=px-s.a;
-            float u=std::clamp(glm::dot(delta,s.delta)*s.inverseLength2,0.f,1.f);
-            auto nearest=delta-u*s.delta;
-            if (glm::dot(nearest,nearest)<=radius*radius) return true;
+Json spatial(SplatEditor& e,const Json& p,ShapeKind kind) {
+    requireEditableScene(e);
+    SpatialShape shape;
+    shape.kind=kind;
+    if (kind==ShapeKind::Sphere) {
+        const auto center=readVec(p.at("center"));
+        shape.centerX=center.x;
+        shape.centerY=center.y;
+        shape.centerZ=center.z;
+        shape.radius=p.at("radius");
+    } else {
+        const auto& t=e.desktopPickTarget;
+        const bool pixels=p.value("units","normalized")=="pixels";
+        auto point=[&](float x,float y) -> ScreenPoint {
+            if (pixels ? (x>t.width || y>t.height) : (x>1 || y>1))
+                throw std::invalid_argument("Screen point outside viewport.");
+            return pixels ? ScreenPoint{x,y} : ScreenPoint{x*t.width,y*t.height};
+        };
+        shape.border=p.value("intersection","center")=="border";
+        if (kind==ShapeKind::Rectangle) {
+            const auto& v=p.at("rect");
+            shape.points[0]=point(v.at(0),v.at(1));
+            shape.points[1]=point(v.at(2),v.at(3));
+            shape.count=2;
+            if (shape.points[0].x>=shape.points[1].x || shape.points[0].y>=shape.points[1].y)
+                throw std::invalid_argument("Expected left < right and top < bottom.");
+        } else {
+            shape.radius=p.at("radiusPx");
+            shape.minSplatSizePx=p.value("minSplatSizePx",0.f);
+            if (p.at("points").size()>SpatialShape::maxPoints)
+                throw std::invalid_argument("Too many brush samples.");
+            for (const auto& v:p.at("points")) shape.points[shape.count++]=point(v.at(0),v.at(1));
         }
-        return false;
-    });
+    }
+    LayerId id;
+    if (p.contains("id")) id=p.at("id").get<int64_t>();
+    SpatialStroke stroke(e,selectionMode(p),id);
+    stroke.sample(shape,false);
+    const auto result=stroke.commit();
+    return {{"selected",result.selected},{"affected",result.affected}};
 }
-
 
 // Store one packed color per changed row. Exchange makes undo and redo exact
 // without assuming that a nonlinear correction can be inverted.
@@ -228,31 +215,20 @@ void selectionTools(EditorApi& r,SplatEditor* e) {
     r.tool("selection_state","Inspect ordinary Gaussian selection in world space. Returns selected/live/deleted counts, "
         "bounds, bounds center and centroid. Defaults to visible unlocked layers. Explicit id also inspects locked or hidden layers.",
         object({{"id",id}}),[e](const Json& p){return selectionState(*e,p);},true);
-    r.tool("select_brush","Select through the scene along a 2D stroke of [x,y] points. Top left origin, normalized by default. "
-        "radiusPx is always native pixels. One point makes a disk. Optional layer id and mode (default replace).",
-        object({{"id",id},{"mode",mode},{"units",units},{"points",arrayOf(arrayOf(coord,2,2),1,128)},
-                {"radiusPx",num(.1,4096)}},{"points","radiusPx"}),[e](const Json& p){return brush(*e,p);});
-    r.tool("select_rectangle","Select projected Gaussian centers including occluded ones inside rect [left,top,right,bottom]. "
-        "Top left origin, normalized by default. Optional layer id and mode (default replace).",
-        object({{"id",id},{"mode",mode},{"units",units},{"rect",arrayOf(coord,4,4)}},{"rect"}),[e](const Json& p){
-            Screen screen(*e,p);
-            auto& v=p.at("rect");
-            auto a=screen.point(v.at(0),v.at(1)),b=screen.point(v.at(2),v.at(3));
-            if (a.x>=b.x || a.y>=b.y) throw std::invalid_argument("Expected left < right and top < bottom.");
-            return selectWhere(*e,p,[&](vec3 world){
-                vec2 px;
-                return screen.project(world,px) && px.x>=a.x && px.x<=b.x && px.y>=a.y && px.y<=b.y;
-            });
-        });
+    const auto intersection=oneOf({"center","border"});
+    r.tool("select_brush","Select through occluders along a continuous stroke of [x,y] points. Top left origin, normalized "
+        "by default. radiusPx is always native pixels. One point makes a disk. Test centers by default or use "
+        "intersection=border for projected ellipses. minSplatSizePx filters by projected major radius. Default mode replace.",
+        object({{"id",id},{"mode",mode},{"units",units},{"points",arrayOf(arrayOf(coord,2,2),1,SpatialShape::maxPoints)},
+                {"radiusPx",num(.1,4096)},{"intersection",intersection},{"minSplatSizePx",num(0,1000)}},
+                {"points","radiusPx"}),[e](const Json& p){return spatial(*e,p,ShapeKind::Brush);});
+    r.tool("select_rectangle","Select through occluders inside rect [left,top,right,bottom]. Top left origin, normalized "
+        "by default. Test centers by default or use intersection=border for projected ellipses. Default mode replace.",
+        object({{"id",id},{"mode",mode},{"units",units},{"rect",arrayOf(coord,4,4)},{"intersection",intersection}},
+               {"rect"}),[e](const Json& p){return spatial(*e,p,ShapeKind::Rectangle);});
     r.tool("select_sphere","Select Gaussian centers inside a world-space sphere. Optional layer id and mode (default replace).",
-        object({{"id",id},{"mode",mode},{"center",xyz()},{"radius",num(1e-6,1e9)}},{"center","radius"}),[e](const Json& p){
-            auto center=readVec(p.at("center"));
-            float radius=p.at("radius");
-            return selectWhere(*e,p,[&](vec3 point){
-                auto d=point-center;
-                return glm::dot(d,d)<=radius*radius;
-            });
-        });
+        object({{"id",id},{"mode",mode},{"center",xyz()},{"radius",num(1e-6,1e9)}},{"center","radius"}),
+        [e](const Json& p){return spatial(*e,p,ShapeKind::Sphere);});
     r.tool("select_box","Select ordinary Gaussian centers in a world-space box, independent of Mesh Proxy. "
         "Full XYZ size and optional XYZ rotation in degrees. Optional layer id and mode (default replace).",
         object({{"id",id},{"mode",mode},{"center",xyz()},{"size",xyz(.0001,1e9)},

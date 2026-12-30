@@ -57,9 +57,15 @@ result={"kind":"analysis","metrics":{"rows":info["count"]},"private":"only-on-di
 
     def confirm(idx, request):
         assert request["name"] == "local_experiment"
-        assert request["arguments"]["code"] == script
-        approvals.append(request["arguments"]["operation"])
-        return "reject" if len(approvals) == 1 else "allow"
+        args = request["arguments"]
+        if proposal["action"] == "compute":
+            assert args["origin"]["provider"] == "gaussian.inspect"
+            assert args["origin"]["snapshot"] == source.name
+            assert args["inputKind"] == "snapshot" and args["expectedOutput"] == "analysis"
+        else:
+            assert args["code"] == script
+        approvals.append(args["operation"])
+        return "reject" if len(approvals) in (1, 3) else "allow"
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -90,6 +96,21 @@ result={"kind":"analysis","metrics":{"rows":info["count"]},"private":"only-on-di
             report = ask("Read the experiment status.")
             assert json.loads(report["last"])["metrics"] == {"rows": N}, report
             assert approvals == ["run_python", "run_python"]
+            proposal = dict(action="providers", arguments={"capability": "gaussian.inspect"})
+            providers = json.loads(ask("List compute providers.")["last"])
+            assert any(p["name"] == "gaussian.inspect" for p in providers), providers
+            proposal = dict(action="compute", arguments=dict(
+                capability="gaussian.inspect", snapshot=source.name, wait=25))
+            before = lab.list()
+            declined = ask("Compute gaussian.inspect on the Truck snapshot.")
+            assert "declined" in declined["done"].lower() and lab.list() == before, declined
+            computed = json.loads(ask("Compute gaussian.inspect on the Truck snapshot.")["last"])
+            assert computed["status"] == "succeeded", computed
+            assert computed["metrics"] == dict(rows=N, live=N, selected=0, deleted=0), computed
+            assert computed["origin"]["provider"] == "gaussian.inspect"
+            assert approvals == ["run_python"] * 4
+            print("Assistant provider discovery, refusal and approved Truck analysis:", computed["metrics"],
+                  flush=True)
         finally:
             server.shutdown()
             thread.join()
@@ -122,7 +143,8 @@ def run(editor, truck):
     print("Captured source", source.name, flush=True)
     runner = Path(os.environ["SPLATSHOP_SKILL_TEST_HOST"])
     model_workflow(lab, source, editor, runner)
-    assert editor.state() == initial
+    current = editor.state()
+    assert current == initial, {k: (initial[k], current[k]) for k in initial if initial[k] != current[k]}
 
     def done(job):
         state = lab.wait(job, timeout=90)
@@ -143,7 +165,8 @@ def run(editor, truck):
     preview = lab.preview(job)
     assert preview["result"]["selected"] == count
     lab.finish(job, "discard")
-    assert editor.state() == initial
+    current = editor.state()
+    assert current == initial, {k: (initial[k], current[k]) for k in initial if initial[k] != current[k]}
     lab.preview(job)
     lab.finish(job, "accept")
     selected = editor.call("selection_inspect", id=key)["signature"]

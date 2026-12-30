@@ -1,0 +1,9 @@
+{
+  "format": "splatshop.provider.v1",
+  "name": "example.byte_stats",
+  "version": "1.0.0",
+  "capability": "file.inspect",
+  "device": "cpu",
+  "priority": -10,
+  "sha256": "9d410bf8ec660ce25c424a56c1d3942f73c482041ec30d44701826f7a44a028c"
+}

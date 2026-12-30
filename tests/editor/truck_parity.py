@@ -95,6 +95,14 @@ def direct_mcp(transport, call):
 
 def sdk(editor, call):
     name, args = call["name"], call["arguments"]
+    if name == "select_rectangle":
+        return editor.select_rectangle(**args)
+    if name == "select_sphere":
+        return editor.select_sphere(**args)
+    if name == "select_brush":
+        brush = args.copy()
+        return editor.select_brush(radius_px=brush.pop("radiusPx"),
+                                   min_splat_size_px=brush.pop("minSplatSizePx", 0), **brush)
     if name == "history_step":
         return editor.undo() if args["action"] == "undo" else editor.redo()
     if name == "editor_transaction":
@@ -201,6 +209,67 @@ def workflow(editor, path, harness):
         report["runs"][route] = steps
         print(f"{route}: {len(steps)} row masks, revision, undo and redo matched", flush=True)
     assert editor.selection_state(key)["live"] == N and editor.selection_state(key)["selected"] == 0
+
+    # One desktop gesture can contain many preview frames. Compare the actual
+    # GPU masks with the SDK, MCP and Assistant one-shot command on every row.
+    center = editor.call("depth_pick", x=.5, y=.5)["world"]
+    rect = [.3125, .375, .625, .6875]
+    path_points = [[.375, .5], [.5, .4375], [.5, .4375], [.625, .5]]
+    brush = dict(id=key, points=path_points, radiusPx=24, mode="add")
+    spatial = [command("select_rectangle", id=key, rect=rect),
+               command("select_rectangle", id=key, rect=rect, intersection="border"),
+               command("select_brush", **brush),
+               command("select_brush", **brush, intersection="border", minSplatSizePx=2),
+               command("select_sphere", id=key, center=center, radius=.25, mode="add")]
+    report["spatial"] = []
+    for call in spatial:
+        base, before = harness.snapshot(key)
+        assert before == empty
+        native = harness.request(gesture=call)
+        changed, reference = harness.snapshot(key)
+        hits = reference.count(1)
+        assert 0 < hits < N and native["highlighted"] == hits, (call, hits, native)
+        assert changed == dict(base, undo=base["undo"]+1, redo=0), (call, changed, base)
+        harness.request(gesture=call)
+        assert harness.snapshot(key) == (changed, reference), "native no-op created history"
+        editor.undo()
+        undone, rows = harness.snapshot(key)
+        assert rows == before and undone == dict(base, redo=1)
+        for route, run in routes.items():
+            result = run(call)
+            assert result == {"selected": hits, "affected": hits}, (route, call, result, hits)
+            assert harness.snapshot(key) == (changed, reference), (route, call)
+            assert run(call) == {"selected": hits, "affected": 0}
+            assert harness.snapshot(key) == (changed, reference), "no-op created history"
+            editor.undo()
+            assert harness.snapshot(key) == (undone, before)
+            editor.redo()
+            assert harness.snapshot(key) == (changed, reference)
+            editor.undo()
+        report["spatial"].append(dict(call=call, selected=hits, routes=["native", *routes]))
+        print(f"{call['name']} {hits:,} hits, preview and four routes matched", flush=True)
+
+    # Eraser and restore are desktop-only modes. Erasing a selected Gaussian
+    # preserves its selection bit. Restore must undo both bits in one action.
+    harness.request(gesture=spatial[2])
+    selected_stats, selected_rows = harness.snapshot(key)
+    harness.request(gesture=command("erase_brush", **brush))
+    erased_stats, erased_rows = harness.snapshot(key)
+    assert erased_rows == selected_rows.replace(b"\x01", b"\x03")
+    assert erased_stats["revision"] == selected_stats["revision"]+1
+    harness.request(gesture=command("restore_brush", **brush))
+    restored_stats, restored_rows = harness.snapshot(key)
+    assert restored_rows == empty and restored_stats["revision"] == erased_stats["revision"]+1
+    for expected in (erased_rows, selected_rows, empty):
+        editor.undo()
+        assert harness.snapshot(key)[1] == expected
+    for expected in (selected_rows, erased_rows, empty):
+        editor.redo()
+        assert harness.snapshot(key)[1] == expected
+    for _ in range(3):
+        editor.undo()
+    assert harness.snapshot(key)[1] == empty
+    print("Brush eraser/restore preserved both bits across undo and redo", flush=True)
     (OUT / "restored.jpg").write_bytes(editor.capture(1280))
     (OUT / "report.json").write_text(json.dumps(report, indent=2), encoding="utf8")
     print(f"PASS: {N:,} rows, {KEEP:,} kept, {N-KEEP:,} soft-deleted. Scene restored.", flush=True)

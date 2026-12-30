@@ -7,6 +7,7 @@
 #include "editor/queries/SceneState.h"
 #include "editor/EditorAccess.h"
 #include "editor/Transaction.h"
+#include "render/RenderBackendRegistry.h"
 
 
 namespace splat_editor {
@@ -73,7 +74,7 @@ void setLayerTransform(SplatEditor& e, const std::shared_ptr<SceneNode>& node, c
 void registerEditorTools(EditorApi& r,SplatEditor* e) {
     r.resource("splatshop://scene/state","Layer IDs, bounds, loading, TSOG playback and history.",[e](const Json&){return sceneState(*e);});
     r.resource("splatshop://camera/state","Viewport orbit and Camera Studio timeline.",[e](const Json&){return cameraState(*e);});
-    r.resource("splatshop://render/state","Viewport dimensions and renderer.",[e](const Json&){return renderState(*e);});
+    r.resource("splatshop://render/state","Viewport, active renderer, backend capabilities and resolution limits.",[e](const Json&){return renderState(*e);});
     r.tool("editor_state","Inspect scene, camera, render settings, history and Mesh Proxy phase. Wait for loading=false before editing.",
         object(),[e](const Json&)->Json{
             return {{"scene",sceneState(*e)},{"camera",cameraState(*e)},{"render",renderState(*e)}};
@@ -165,8 +166,11 @@ void registerEditorTools(EditorApi& r,SplatEditor* e) {
             }
             return cameraState(*e);
         });
-    r.tool("render_set","Choose the Gaussian renderer and update viewport grid, axes and splat size.",
-        object({{"renderer",oneOf({"3dgs","perspective","sort_free"})},{"grid",boolean()},
+    auto rendererIds=Json::array();
+    for (const auto& backend:splat_render::backends) rendererIds.push_back(backend.id);
+    r.tool("render_set","Choose the Gaussian renderer and update viewport grid, axes and splat size. "
+        "See editor_state.render.backends for capabilities and resolution limits.",
+        object({{"renderer",oneOf(rendererIds)},{"grid",boolean()},
                {"axes",boolean()},{"splatSize",num(0.01,10)}}),[e](const Json& p){
             auto& s=e->settings;
             if (e->cameraStudio->inspect().recording) throw std::runtime_error("Recording in progress.");

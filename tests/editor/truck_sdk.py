@@ -257,6 +257,7 @@ def main(workflow=run, output=OUT, *, experiment_root=None):
     token = secrets.token_hex(32)
     env = dict(os.environ, SPLATSHOP_MCP_TOKEN=token, SPLATSHOP_MCP_PORT=str(port),
                SPLATSHOP_MCP_ASSET_ROOT=str(path.parent))
+    env.setdefault("SPLATSHOP_TEST_DISPLAY", "secondary")
     env.pop("SPLATSHOP_MCP_OUTPUT_ROOT", None)
     env.pop("SPLATSHOP_LAB", None)
     if experiment_root is not None:

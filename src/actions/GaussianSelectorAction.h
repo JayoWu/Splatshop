@@ -4,6 +4,7 @@
 
 #include "InputAction.h"
 #include "GaussianSelectorRuntime.h"
+#include "render/RenderBackendRegistry.h"
 
 #include <unordered_map>
 
@@ -180,7 +181,8 @@ struct GaussianSelectorAction : InputAction {
 
 	bool supportedRenderer() const {
 		const auto& s=SplatEditor::instance->settings;
-		return s.splatRenderer==SPLATRENDERER_3DGS && !s.renderSoA && !s.renderBandwidth && !s.renderFragIntersections && !s.enableRaDeGeometry && !s.multiView
+		return splat_render::get(s.splatRenderer).supports(splat_render::SelectorCoverage)
+			&& !s.renderSoA && !s.renderBandwidth && !s.renderFragIntersections && !s.enableRaDeGeometry && !s.multiView
 			&& s.rendermode!=RENDERMODE_HEATMAP && s.rendermode!=RENDERMODE_CORETAIL
 			&& !s.showSolid && !s.enableSplatCulling;
 	}

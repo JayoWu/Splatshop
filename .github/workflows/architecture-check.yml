@@ -1,0 +1,32 @@
+name: Architecture checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Editor API, MCP, Assistant and Python
+        run: |
+          python -B tests/architecture/test_contract.py
+          python -B tests/architecture/test_providers.py
+          python -B tests/editor/test_sdk.py
+          python -B tests/ai_assistant/test_providers.py
+      - name: Native selection and renderer contracts
+        run: |
+          g++ -std=c++17 -I src tests/editor/selection_rules.cpp -o "$RUNNER_TEMP/selection"
+          "$RUNNER_TEMP/selection"
+          g++ -std=c++17 -I src tests/architecture/render_backends.cpp -o "$RUNNER_TEMP/render"
+          "$RUNNER_TEMP/render"
+          g++ -std=c++17 -I src -DSPLATSHOP_ENABLE_GAUSSIAN_SELECTOR=1 tests/architecture/render_backends.cpp -o "$RUNNER_TEMP/render-selector"
+          "$RUNNER_TEMP/render-selector"

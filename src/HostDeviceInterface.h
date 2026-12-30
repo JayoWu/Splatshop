@@ -3,6 +3,7 @@
 #pragma once
 
 #include "./MouseEvents.h"
+#include "./render/RenderConstants.h"
 
 // #define QUATERNIONS_FLOAT
 // #define QUATERNIONS_HALF
@@ -33,22 +34,6 @@ constexpr int MOD_SHIFT = 1;
 constexpr int MOD_CTRL = 2;
 constexpr int MOD_ALT = 4;
 
-// constexpr float TILE_SIZE = 16.0f;
-// constexpr int TILE_SIZE_INT = 16;
-// constexpr float TILE_SIZE = 8.0f; // TODO: much faster with insertion sort
-// constexpr int TILE_SIZE_INT = 8; // TODO: much faster with insertion sort
-constexpr int TILE_SIZE_3DGS = 16;
-constexpr int TILE_SIZE_PERSPCORRECT = 8;
-
-constexpr int RENDERMODE_COLOR = 0;
-constexpr int RENDERMODE_DEPTH = 1;
-constexpr int RENDERMODE_TILES = 2;
-constexpr int RENDERMODE_HEATMAP = 3;
-constexpr int RENDERMODE_PRIMITIVES = 4;
-constexpr int RENDERMODE_CORETAIL = 5;
-constexpr int RENDERMODE_NORMAL = 6;
-constexpr int RENDERMODE_COLOR_ASYNCMEM = 100;
-
 constexpr int INTERSECTION_APPROXIMATE = 0;
 constexpr int INTERSECTION_3DGS = 1;
 constexpr int INTERSECTION_TIGHTBB = 2;
@@ -56,11 +41,8 @@ constexpr int INTERSECTION_TIGHTBB = 2;
 constexpr int BRUSHCOLORMODE_NORMAL = 0;
 constexpr int BRUSHCOLORMODE_HUE_SATURATION = 1;
 
-constexpr int SPLATRENDERER_3DGS = 0;
-constexpr int SPLATRENDERER_PERSPECTIVE_CORRECT = 1;
 // Sort-free weighted-sum rasterization.  The path intentionally avoids all
 // depth/fragment sorting and uses these fixed, camera-depth weight constants.
-constexpr int SPLATRENDERER_SORT_FREE = 2;
 constexpr float SORTFREE_DEPTH_WEIGHT_SIGMA = 0.02f;
 constexpr float SORTFREE_DEPTH_WEIGHT_BETA = 1.0f;
 constexpr uint32_t SORTFREE_INVALID_FRAGMENT = 0xffffffffu;

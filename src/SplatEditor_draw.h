@@ -1,6 +1,7 @@
 #include "tsog/TsogSceneNode.h"
 #include "gui/ImguiPage.h"
 #include "gui/guivr.h"
+#include "render/RenderBackendRegistry.h"
 
 struct ConcurrentTarget{
 	RenderTarget target;
@@ -340,7 +341,7 @@ void drawsplats_perspectiveCorrect_concurrent(
 	
 }
 
-void drawsplats_3dgs_concurrent(
+void drawsplats_3dgs_staged(
 	Scene* scene,
 	vector<ConcurrentTarget> targets
 ){
@@ -1575,7 +1576,42 @@ void drawsplats_3dgs_concurrent_soa(
 }
 
 
+void drawsplats_3dgs_concurrent(Scene* scene, vector<ConcurrentTarget> targets){
+	const auto& settings = SplatEditor::instance->settings;
+	// These passes consume standard staged data. The experimental paths
+	// process one camera and do not produce calibrated row IDs.
+	if(settings.multiView || settings.enableRaDeGeometry || settings.rendermode == RENDERMODE_CORETAIL ||
+			targets.size() != 1 || targets.front().target.indexbuffer){
+		drawsplats_3dgs_staged(scene, std::move(targets));
+	}else if(settings.renderSoA && settings.measurementDepthMode != 3){
+		drawsplats_3dgs_concurrent_soa(scene, std::move(targets));
+	}else if(settings.renderBandwidth){
+		drawsplats_3dgs_concurrent_bandwidth(scene, std::move(targets));
+	}else if(settings.renderFragIntersections){
+		drawsplats_3dgs_concurrent_fragintersections(scene, std::move(targets));
+	}else{
+		drawsplats_3dgs_staged(scene, std::move(targets));
+	}
+}
+
 void SplatEditor::draw(Scene* scene, vector<RenderTarget>& targets){
+
+	if(targets.empty()) return;
+	for(const auto& target : targets){
+		if(target.cameraPreview){
+			if(auto error = splat_render::get(settings.splatRenderer).resolutionError(target.width, target.height))
+				throw std::invalid_argument(error);
+		}else{
+			splat_render::fitViewport(settings, target.width, target.height);
+		}
+	}
+	const auto& backend = splat_render::get(settings.splatRenderer);
+	// A key press or native resize can change the path after update() made
+	// the common launch arguments. Keep the kernel and host on the same path.
+	launchArgs.uniforms.splatRenderer = backend.code;
+	launchArgs.uniforms.rendermode = settings.rendermode;
+	launchArgs.uniforms.enableRaDeGeometry = settings.enableRaDeGeometry;
+	launchArgs.uniforms.showSolid = settings.showSolid;
 
 	cuCtxSynchronize();
 
@@ -1790,36 +1826,5 @@ void SplatEditor::draw(Scene* scene, vector<RenderTarget>& targets){
 
 	cuCtxSynchronize();
 
-	// The RaDe-GS payload is produced and consumed by the standard staged 3DGS
-	// renderer. It intentionally bypasses optional renderers with incompatible
-	// StageData layouts.
-	if(settings.enableRaDeGeometry){
-		drawsplats_3dgs_concurrent(scene, concurrentTargets);
-
-	}else if(settings.splatRenderer == SPLATRENDERER_SORT_FREE){
-		// The sort-free renderer deliberately bypasses every GPUSorting stage.
-		// It reuses projection/staging, then builds an unsorted per-tile linked
-		// list and accumulates the fixed depth-weighted color in the rasterizer.
-		drawsplats_3dgs_concurrent_sortfree(scene, concurrentTargets);
-
-	}else if(settings.splatRenderer == SPLATRENDERER_3DGS){
-
-		// if(settings.intersectionMode && INTERSECTION_3DGS || settings.intersectionMode ==INTERSECTION_TIGHTBB){
-		// 	drawsplats_3dgs_concurrent_fragintersections(scene, concurrentTargets);
-		// }else 
-		if(settings.rendermode == RENDERMODE_CORETAIL){
-			drawsplats_3dgs_concurrent(scene, concurrentTargets);
-		}else if(settings.renderSoA && settings.measurementDepthMode != 3){
-			drawsplats_3dgs_concurrent_soa(scene, concurrentTargets);
-		}else if(settings.renderBandwidth){
-			drawsplats_3dgs_concurrent_bandwidth(scene, concurrentTargets);
-		}else if(settings.renderFragIntersections){
-			drawsplats_3dgs_concurrent_fragintersections(scene, concurrentTargets);
-		}else{
-			drawsplats_3dgs_concurrent(scene, concurrentTargets);
-		}
-
-	}else if(settings.splatRenderer == SPLATRENDERER_PERSPECTIVE_CORRECT){
-		drawsplats_perspectiveCorrect_concurrent(scene, concurrentTargets);
-	}
+	backend.draw(scene, std::move(concurrentTargets));
 }

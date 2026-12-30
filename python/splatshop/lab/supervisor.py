@@ -17,25 +17,82 @@ import time
 import uuid
 
 
+_WINDOWS = os.name == "nt"
+
+
+def _metadata_io(operation):
+    # Windows readers and an atomic replace can briefly deny each other's
+    # opens. Retry only the metadata I/O, never the job or a scene write.
+    for delay in (0.01, 0.02, 0.04, 0.08, 0.16):
+        try:
+            return operation()
+        except PermissionError:
+            if not _WINDOWS:
+                raise
+            time.sleep(delay)
+    return operation()
+
+
 def read(path):
-    if path.is_symlink() or path.stat().st_size > 1024 * 1024:
-        raise ValueError("Invalid metadata file")
-    return json.loads(path.read_text(encoding="utf8"))
+    def load():
+        if path.is_symlink() or path.stat().st_size > 1024 * 1024:
+            raise ValueError("Invalid metadata file")
+        return json.loads(path.read_text(encoding="utf8"))
+
+    return _metadata_io(load)
 
 
 def save(path, data):
     tmp = path.with_name(uuid.uuid4().hex + ".tmp")
-    with tmp.open("x", encoding="utf8") as f:
-        json.dump(data, f, ensure_ascii=False, allow_nan=False, indent=2)
-    os.replace(tmp, path)
+    stream = tmp.open("x", encoding="utf8")
+    try:
+        with stream:
+            json.dump(data, stream, ensure_ascii=False, allow_nan=False, indent=2)
+        _metadata_io(lambda: os.replace(tmp, path))
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
-def digest(path):
+def spec_hash(spec):
+    # Pin the complete approved job, including the executable and source path.
+    return hashlib.sha256(json.dumps(spec, allow_nan=False).encode()).hexdigest()
+
+
+def digest(path, check=None):
     h = hashlib.sha256()
     with path.open("rb") as f:
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            if check:
+                check()
             h.update(chunk)
     return h.hexdigest()
+
+
+def fingerprint(path, kind, check=None):
+    """Hash file content and relative names, without following dataset links."""
+    if kind == "file":
+        return dict(sha256=digest(plain(path), check), files=1, bytes=path.stat().st_size)
+    if kind not in ("dataset", "snapshot") or not path.is_dir() or path.resolve() != path:
+        raise ValueError("Expected a local dataset or snapshot directory")
+    tree = hashlib.sha256()
+    count = size = 0
+    pending = [path]
+    while pending:
+        for entry in sorted(pending.pop().iterdir()):
+            if check:
+                check()
+            if entry.is_symlink() or entry.resolve() != entry:
+                raise ValueError("Links are not allowed in an asset")
+            relative = entry.relative_to(path).as_posix().encode()
+            if entry.is_dir():
+                tree.update(b"d" + relative + b"\0")
+                pending.append(entry)
+            else:
+                tree.update(b"f" + relative + b"\0" + bytes.fromhex(digest(plain(entry), check)))
+                count += 1
+                size += entry.stat().st_size
+    return dict(sha256=tree.hexdigest(), files=count, bytes=size)
 
 
 def plain(path):
@@ -131,6 +188,7 @@ def execute(directory, spec):
         SPLATSHOP_PARAMS=str(directory / "params.json"),
         SPLATSHOP_DEVICE=spec["device"],
         SPLATSHOP_MODEL=spec["model"],
+        SPLATSHOP_INPUT_KIND=spec.get("inputKind", "snapshot"),
         CUDA_VISIBLE_DEVICES="0" if spec["device"] == "cuda" else "",
         OMP_NUM_THREADS=str(spec["threads"]),
         MKL_NUM_THREADS=str(spec["threads"]),
@@ -138,10 +196,36 @@ def execute(directory, spec):
     )
     if spec.get("resume"):
         env["SPLATSHOP_CHECKPOINT"] = spec["resume"]
+    start = time.monotonic()
+    if "inputHash" in spec:
+        last = start
+
+        def check():
+            nonlocal last
+            now = time.monotonic()
+            if now - last >= 0.2:
+                if (directory / "cancel").exists():
+                    raise InterruptedError()
+                if now - start > spec["timeout"]:
+                    raise TimeoutError()
+                (directory / "heartbeat").touch()
+                last = now
+
+        try:
+            source = fingerprint(Path(spec["input"]), spec["inputKind"], check)
+        except InterruptedError:
+            return {"status": "cancelled"}
+        except TimeoutError:
+            return {"status": "timed_out"}
+        if source["sha256"] != spec["inputHash"]:
+            raise ValueError("Input changed. Register a new version or capture a new snapshot.")
+    if (directory / "cancel").exists():
+        return {"status": "cancelled"}
+    if time.monotonic() - start > spec["timeout"]:
+        return {"status": "timed_out"}
     script = plain(directory / "run.py")
     if digest(script) != spec["sha256"] or digest(plain(directory / "params.json")) != spec["paramsHash"]:
         raise ValueError("Run changed after approval")
-    start = time.monotonic()
     with (directory / "run.log").open("xb") as log:
         group = windows_group() if os.name == "nt" else None
         # The child waits for our signal before executing the approved code.
@@ -197,7 +281,11 @@ def execute(directory, spec):
                 proc.wait(timeout=5)
     receipt = read(plain(out / "result.json"))
     kind = receipt["kind"]
-    if kind not in ("selection", "layer", "analysis"):
+    if "expectedOutput" in spec and kind != spec["expectedOutput"]:
+        raise ValueError("Provider did not return its declared output")
+    if kind not in ("selection", "layer", "analysis") and not (
+        kind == "file" and spec.get("expectedOutput") == "file"
+    ):
         raise ValueError("Unsupported result kind")
     result = {"status": "succeeded", "kind": kind, "elapsed": round(time.monotonic() - start, 3)}
     # A bounded summary can be shared with the model. Never send run.log,
@@ -216,7 +304,9 @@ def execute(directory, spec):
         ):
             raise ValueError("Expected up to 32 finite numeric metrics")
         result["metrics"] = metrics
-    if kind != "analysis":
+    if kind in ("selection", "layer"):
+        if spec.get("inputKind", "snapshot") != "snapshot":
+            raise ValueError("A scene candidate requires a snapshot")
         candidate = plain(out / "candidate.bin")
         manifest = read(Path(spec["input"]) / "manifest.json")
         n = candidate.stat().st_size
@@ -227,13 +317,21 @@ def execute(directory, spec):
         ):
             raise ValueError("Candidate has the wrong size")
         result.update(bytes=n, candidateHash=digest(candidate))
+    if "expectedOutput" in spec:
+        artifact = {"analysis": "result.json", "file": "artifact.bin"}.get(kind, "candidate.bin")
+        path = plain(out / artifact)
+        result["artifact"] = dict(
+            file=artifact, bytes=path.stat().st_size, sha256=result.get("candidateHash") or digest(path)
+        )
     return result
 
 
-def supervise(directory):
+def supervise(directory, approved_hash):
     state = directory / "state.json"
     try:
-        spec = read(directory / "spec.json")
+        spec = read(plain(directory / "spec.json"))
+        if spec_hash(spec) != approved_hash:
+            raise ValueError("Run specification changed after approval")
         with allocation(directory.parent, spec["device"]):
             (directory / "heartbeat").touch()
             save(state, {"status": "running", "started": time.time()})
@@ -244,4 +342,4 @@ def supervise(directory):
 
 
 if __name__ == "__main__":
-    supervise(Path(sys.argv[1]).resolve(strict=True))
+    supervise(Path(sys.argv[1]).resolve(strict=True), sys.argv[2])

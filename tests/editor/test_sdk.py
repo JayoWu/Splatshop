@@ -132,6 +132,24 @@ class SdkTests(unittest.TestCase):
         self.assertEqual(self.calls[-2][1], {"name": "camera_set", "arguments": camera})
         self.assertEqual(self.calls[-1][1], {"name": "camera_fov", "arguments": {"degrees": 47}})
 
+    def test_spatial_selection_and_render_backends(self):
+        backends = [{"id": "example", "available": True, "supports": {"selectionEvidence": True}}]
+        self.replies.extend([result(render={"backends": backends}), result(renderer="example"),
+                             result(selected=1), result(selected=2), result(selected=3)])
+        self.assertEqual(self.editor.render_backends(), backends)
+        self.assertEqual(self.editor.set_renderer("example")["renderer"], "example")
+        self.editor.select_rectangle(4, (0, 0, 1, .6))
+        self.editor.select_brush(4, [(40, 50)], 10, "add", units="pixels",
+                                 intersection="border", min_splat_size_px=2)
+        self.editor.select_sphere(4, (1, 2, 3), .25)
+        self.assertEqual([c[1]["name"] for c in self.calls],
+                         ["editor_state", "render_set", "select_rectangle", "select_brush", "select_sphere"])
+        self.assertEqual(self.calls[2][1]["arguments"]["intersection"], "center")
+        self.assertEqual(self.calls[3][1]["arguments"],
+                         dict(id=4, points=[[40, 50]], radiusPx=10, mode="add", units="pixels",
+                              intersection="border", minSplatSizePx=2))
+        self.assertEqual(self.calls[4][1]["arguments"]["center"], [1, 2, 3])
+
     def test_transaction_snapshot_and_commit(self):
         self.replies.append(result(label="Truck", changed=True, results=[{"selected": 19}, {}]))
         center = [0, 0, 0]

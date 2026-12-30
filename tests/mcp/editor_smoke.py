@@ -188,6 +188,7 @@ def main():
     exe = Path(os.environ.get("SPLATSHOP_EXECUTABLE", default)).resolve(strict=True)
     env = dict(os.environ, SPLATSHOP_EXECUTABLE=str(exe), SPLATSHOP_MCP_PORT=str(port),
                SPLATSHOP_MCP_TOKEN=secrets.token_hex(32), SPLATSHOP_MCP_ASSET_ROOT=str(truck.parent))
+    env.setdefault("SPLATSHOP_TEST_DISPLAY", "secondary")
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="editing-", dir=OUT) as tmp, (OUT / "editor.log").open("w") as log:
         if args.p2:

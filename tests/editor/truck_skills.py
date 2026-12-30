@@ -105,7 +105,7 @@ def run(editor, path):
     assert answers[1]["paused"] and answers[1]["task"]["images"] == [3, 3, 0]
     assert answers[2]["task"]["state"] == "declined", answers[2]
     task = answers[3]["task"]
-    assert task["state"] == "isolated" and task["images"] == [3, 3, 3] and task["editId"] > 0
+    assert task["state"] == "isolated" and task["images"] == [3, 3, 3] and task["editId"] > 0, answers[3]
     assert task["candidatePassed"] and task["resultPassed"] and task["selected"] == evidence["selected"]
     print("Private pipe replies", [x["last"] for x in answers[1:]], flush=True)
     assert "current" in answers[0]["last"] and "preview" in answers[1]["last"]

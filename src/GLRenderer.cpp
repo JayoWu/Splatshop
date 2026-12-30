@@ -1,4 +1,6 @@
 
+#include <cstdlib>
+#include <string_view>
 #include <filesystem>
 #include <print>
 
@@ -143,50 +145,45 @@ void GLRenderer::init(){
 	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 	glfwWindowHint(GLFW_DECORATED, true);
 
-	int numMonitors;
-	GLFWmonitor** monitors = glfwGetMonitors(&numMonitors);
-
-	cout << "<create windows>" << endl;
-	// if (numMonitors > 1) 
-	// {
-	// 	const GLFWvidmode * modeLeft = glfwGetVideoMode(monitors[0]);
-	// 	const GLFWvidmode * modeRight = glfwGetVideoMode(monitors[1]);
-
-	// 	// int width = modeRight->width;
-	// 	// int height = modeRight->height - 300;
-	// 	int width = 1920;
-	// 	int height = 1080;
-	// 	window = glfwCreateWindow(
-	// 		width, height, 
-	// 		"Splat Editor", nullptr, nullptr);
-
-	// 	if (!window) {
-	// 		glfwTerminate();
-	// 		exit(EXIT_FAILURE);
-	// 	}
-
-	// 	int xpos;
-	// 	int ypos;
-	// 	glfwGetMonitorPos(monitors[1], &xpos, &ypos);
-	// 	glfwSetWindowPos(window, xpos, ypos);
-	// } 
-	// else
-	{
-		const GLFWvidmode * mode = glfwGetVideoMode(monitors[0]);
-
-		// window = glfwCreateWindow(mode->width - 100, mode->height - 100, "Splat Editor", nullptr, nullptr);
-
-		int width = 1920;
-		int height = 1080;
-		window = glfwCreateWindow(width, height, "Splat Editor", nullptr, nullptr);
-
-		if (!window) {
-			glfwTerminate();
-			exit(EXIT_FAILURE);
-		}
-
-		glfwSetWindowPos(window, 50, 50);
+	// Automation starts invisible so the primary display never flashes or
+	// takes focus. Fall back to offscreen rendering if no other screen fits.
+	const char* testDisplay = std::getenv("SPLATSHOP_TEST_DISPLAY");
+	const bool secondary = testDisplay && std::string_view(testDisplay) == "secondary";
+	const bool automated = secondary || (testDisplay && std::string_view(testDisplay) == "hidden");
+	if (automated) {
+		glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+		glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
+		glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
 	}
+
+	constexpr int initialWidth = 1920, initialHeight = 1080;
+	window = glfwCreateWindow(initialWidth, initialHeight, "Splat Editor", nullptr, nullptr);
+	if (!window) {
+		glfwTerminate();
+		exit(EXIT_FAILURE);
+	}
+
+	if (!automated) {
+		glfwSetWindowPos(window, 50, 50);
+	} else if (secondary) {
+		int count = 0;
+		auto monitors = glfwGetMonitors(&count);
+		for (int i = 0; i < count; ++i) {
+			if (monitors[i] == glfwGetPrimaryMonitor()) continue;
+			int x, y, w, h, left, top, right, bottom;
+			glfwGetMonitorWorkarea(monitors[i], &x, &y, &w, &h);
+			glfwGetWindowFrameSize(window, &left, &top, &right, &bottom);
+			const int dx = w - initialWidth - left - right;
+			const int dy = h - initialHeight - top - bottom;
+			if (dx < 0 || dy < 0) continue;
+			glfwSetWindowPos(window, x + left + dx / 2, y + top + dy / 2);
+			glfwShowWindow(window);
+			cout << "Test display: secondary at " << x << "," << y << endl;
+			break;
+		}
+	}
+	if (automated && !glfwGetWindowAttrib(window, GLFW_VISIBLE))
+		cout << "Test display: hidden" << endl;
 
 	cout << "<set input callbacks>" << endl;
 	glfwSetKeyCallback(window, key_callback);

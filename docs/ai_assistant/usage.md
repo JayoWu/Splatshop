@@ -55,6 +55,8 @@ For recognized selection requests the worker offers registered planners as `prev
 
 ## Local experiments
 
+Use `/lab capabilities`, `/lab providers` and `/lab assets` to discover local computation. Run `/lab compute` with a registered asset or snapshot ID. Review the resolved provider, version and resource limits before approving. These operations are private to Lab. See [provider contracts and examples](../architecture/provider.md).
+
 Enable `SPLATSHOP_LAB=1` and set `SPLATSHOP_MCP_OUTPUT_ROOT` to a dedicated, existing directory. Use `/lab`, `/skills` and **Task Manager → Experiments**. Review the source and parameters before approving. Scripts have your user permissions and can continue running after you close the panel. [Workflow, environment and data format](../editor/experiments.md)
 
 ## 中文指南
@@ -96,6 +98,10 @@ Enable `SPLATSHOP_LAB=1` and set `SPLATSHOP_MCP_OUTPUT_ROOT` to a dedicated, exi
 - **Pause / Resume** 在步骤间暂停和继续。暂停期间场景改变会中止续跑。**Take over** 停止自动操作并尝试恢复临时编辑和相机。选择 **Isolate** 后，在去背景确认时也可点 **Take over selection**，只保留复核过的盒选结果，背景不变。
 - **Undo task** 只撤销仍位于历史栈顶的该次编辑。预览不会产生撤销记录。最近四次复核图仅保留在内存中，助手的 **Clear** 会一并清空。关闭助手和任务面板两个窗口会停止当前任务。
 - **Background jobs** 显示编辑器原生后台作业，可取消支持取消的作业。暂停和接管适用于内置选区任务，独立运行的 Python 脚本可以通过回调获取自己的进度。
+
+### 使用计算能力
+
+启用本地实验后，使用 `/lab capabilities`、`/lab providers` 和 `/lab assets` 查询已配置的能力、实现和输入。用 `/lab compute` 指定资产版本或快照 ID，核对实际执行代码与预算后批准。文件登记和外部实现目录由本地主机管理。[接入示例](../architecture/provider.md)
 
 ### 看图选物与去背景
 

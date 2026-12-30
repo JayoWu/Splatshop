@@ -6,6 +6,7 @@
 #include "actions/ThreePointAlignAction.h"
 #include "actions/TwoPointMeasureAction.h"
 #include "actions/GizmoAction.h"
+#include "RenderControls.h"
 
 
 // see https://github.com/ocornut/imgui/issues/2648
@@ -676,7 +677,7 @@ void SplatEditor::makeToolbar(){
 
 			startHighlightButtonIf(settings.multiView);
 			if(ImGui::Button("Multi-view")){
-				settings.multiView = !settings.multiView;
+				splat_render::setMultiView(settings, !settings.multiView);
 			}
 			endHighlightButtonIf();
 			if(ImGui::IsItemHovered()){
@@ -702,7 +703,10 @@ void SplatEditor::makeToolbar(){
 			float cx = ImGui::GetCursorPosX();
 			float cy = ImGui::GetCursorPosY();
 
-			ImGui::Checkbox("Solid", &editor->settings.showSolid);
+			const auto& renderer = splat_render::get(settings.splatRenderer);
+			splat_render::control(renderer.supports(splat_render::Solid) && !settings.enableRaDeGeometry, [&] {
+				ImGui::Checkbox("Solid", &settings.showSolid);
+			});
 
 			ImGui::SameLine();
 			ImGui::Checkbox("Ring", &settings.showRing);
@@ -710,14 +714,17 @@ void SplatEditor::makeToolbar(){
 			ImGui::SameLine();
 			ImGui::RadioButton("Color", &editor->settings.rendermode, RENDERMODE_COLOR); ImGui::SameLine();
 			ImGui::RadioButton("Depth", &editor->settings.rendermode, RENDERMODE_DEPTH); ImGui::SameLine();
-			ImGui::RadioButton("Heat", &editor->settings.rendermode, RENDERMODE_HEATMAP); ImGui::SameLine();
-			ImGui::RadioButton("Core-Tail", &editor->settings.rendermode, RENDERMODE_CORETAIL); ImGui::SameLine();
+			splat_render::control(renderer.supports(splat_render::Heatmap) && !settings.enableRaDeGeometry, [&] {
+				ImGui::RadioButton("Heat", &settings.rendermode, RENDERMODE_HEATMAP);
+			});
+			ImGui::SameLine();
+			if(ImGui::RadioButton("Core-Tail", settings.rendermode == RENDERMODE_CORETAIL))
+				splat_render::setCoreTail(settings, true);
+			ImGui::SameLine();
 
-			if(ImGui::Checkbox("RaDe-GS geometry", &editor->settings.enableRaDeGeometry)){
-				editor->settings.showRaDeGeometryPanel = editor->settings.enableRaDeGeometry;
-				if(!editor->settings.enableRaDeGeometry && editor->settings.rendermode == RENDERMODE_NORMAL)
-					editor->settings.rendermode = RENDERMODE_COLOR;
-			}
+			bool rade = settings.enableRaDeGeometry;
+			if(ImGui::Checkbox("RaDe-GS geometry", &rade))
+				splat_render::setRaDe(settings, rade, RENDERMODE_COLOR, true);
 			if(editor->settings.enableRaDeGeometry){
 				ImGui::SameLine();
 				if(ImGui::SmallButton("Controls##rade")) editor->settings.showRaDeGeometryPanel = true;
@@ -738,18 +745,16 @@ void SplatEditor::makeToolbar(){
 			}
 
 			// ImGui::SameLine();
-			ImGui::Text("Splat Renderer: "); ImGui::SameLine();
-			ImGui::RadioButton("3DGS", &editor->settings.splatRenderer, SPLATRENDERER_3DGS); ImGui::SameLine();
-			ImGui::RadioButton("Persp.Correct", &editor->settings.splatRenderer, SPLATRENDERER_PERSPECTIVE_CORRECT); ImGui::SameLine();
-			if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)){
-				string str = "Render splats using 'Efficient Perspective-Correct 3D Gaussian Splatting Using Hybrid Transparency'\n";
-				str += "To be used with correspondingly trained splat models, not suitable with standard 3DGS-trained models. ";
-				ImGui::SetTooltip(str.c_str());
-			}
-			ImGui::RadioButton("Sort-free", &editor->settings.splatRenderer, SPLATRENDERER_SORT_FREE);
-			if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)){
-				ImGui::SetTooltip("Sort-free weighted-sum rasterization.\n"
-					"Skips depth and fragment sorting, then normalizes sum(color * alpha * exp(-sigma * depth^beta)) / sum(alpha * weight).");
+			ImGui::TextUnformatted("Splat Renderer: ");
+			for(const auto& backend : splat_render::backends){
+				ImGui::SameLine();
+				const auto error = backend.resolutionError(GLRenderer::width, GLRenderer::height);
+				splat_render::control(!error, [&] {
+					if(ImGui::RadioButton(backend.label, settings.splatRenderer == backend.code))
+						splat_render::select(settings, backend, GLRenderer::width, GLRenderer::height);
+				});
+				if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+					ImGui::SetTooltip("%s", error ? error : backend.description);
 			}
 			
 

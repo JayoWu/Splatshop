@@ -1,5 +1,6 @@
 #include "SplatEditor.h"
 #include "editor/EditorAccess.h"
+#include "render/RenderBackendRegistry.h"
 #include <GLFW/glfw3.h>
 
 namespace splat_editor {
@@ -9,28 +10,40 @@ const char* modeName(int mode) {
         case RENDERMODE_COLOR: return "color";
         case RENDERMODE_NORMAL: return "normal";
         case RENDERMODE_DEPTH: return "depth";
+        case RENDERMODE_TILES: return "tiles";
         case RENDERMODE_CORETAIL: return "core_tail";
         case RENDERMODE_HEATMAP: return "heatmap";
         default: return "other";
     }
 }
 
-// The advanced paths use different staging and output layouts. Start each one
-// from the standard desktop 3DGS renderer, with the other two paths disabled.
-void standardView(SplatEditor& e) {
-    auto& s=e.settings;
-    s.splatRenderer=SPLATRENDERER_3DGS;
-    s.multiView=false;
-    s.enableRaDeGeometry=false;
-    s.showRaDeGeometryPanel=false;
-    s.rendermode=RENDERMODE_COLOR;
+Json describeBackends(int width,int height) {
+    Json result=Json::array();
+    for (const auto& b:splat_render::backends) {
+        const char* error=b.resolutionError(width,height);
+        Json entry={{"id",b.id},{"label",b.label},{"tileSize",b.tileSize},
+                    {"maxTiles",b.maxTiles?Json(b.maxTiles):Json(nullptr)},{"available",error==nullptr},
+                    {"supports",{
+                        {"multiview",b.supports(splat_render::MultiView)},
+                        {"coreTail",b.supports(splat_render::CoreTail)},
+                        {"rade",b.supports(splat_render::RaDe)},
+                        {"measurementDepth",b.supports(splat_render::MeasurementDepth)},
+                        {"selectionEvidence",b.supports(splat_render::SelectionEvidence)},
+                        {"selectorCoverage",b.supports(splat_render::SelectorCoverage)},
+                        {"calibratedViews",b.supports(splat_render::CalibratedViews)},
+                        {"heatmap",b.supports(splat_render::Heatmap)},
+                        {"solid",b.supports(splat_render::Solid)}}}};
+        if (error) entry["unavailableReason"]=error;
+        result.push_back(std::move(entry));
+    }
+    return result;
 }
 } // namespace
 
 Json renderState(SplatEditor& e) {
     auto& s=e.settings;
-    return {{"renderer",s.splatRenderer==SPLATRENDERER_3DGS?"3dgs":
-            s.splatRenderer==SPLATRENDERER_SORT_FREE?"sort_free":"perspective"},
+    return {{"renderer",splat_render::get(s.splatRenderer).id},
+            {"backends",describeBackends(GLRenderer::width,GLRenderer::height)},
             {"grid",s.showGrid},{"axes",s.showAxes},{"splatSize",s.splatSize},
             {"width",GLRenderer::width},{"height",GLRenderer::height},{"mode",modeName(s.rendermode)},
             {"multiview",{{"enabled",s.multiView},{"pipeline",s.multiViewPipeline?"independent":"shared"}}},
@@ -40,13 +53,10 @@ Json renderState(SplatEditor& e) {
 }
 
 void setRenderer(SplatEditor& e,const std::string& renderer) {
-    auto& s=e.settings;
-    if (renderer=="perspective" && ((GLRenderer::width+7)/8)*((GLRenderer::height+7)/8)>65536)
-        throw std::invalid_argument("Reduce resolution before using the 8x8 perspective renderer.");
-    if (renderer!="3dgs" && (s.multiView || s.enableRaDeGeometry || s.rendermode==RENDERMODE_CORETAIL))
-        standardView(e);
-    s.splatRenderer=renderer=="3dgs"?SPLATRENDERER_3DGS:
-        renderer=="sort_free"?SPLATRENDERER_SORT_FREE:SPLATRENDERER_PERSPECTIVE_CORRECT;
+    const auto* backend=splat_render::find(renderer);
+    if (!backend) throw std::invalid_argument("Unknown Gaussian renderer.");
+    if (!splat_render::select(e.settings,*backend,GLRenderer::width,GLRenderer::height))
+        throw std::invalid_argument(backend->resolutionError(GLRenderer::width,GLRenderer::height));
 }
 
 void renderTools(EditorApi& r,SplatEditor* e) {
@@ -55,10 +65,8 @@ void renderTools(EditorApi& r,SplatEditor* e) {
         object({{"enabled",boolean()},{"pipeline",oneOf({"shared","independent"})}},{"enabled"}),[e](const Json& p){
             requireEditableScene(*e);
             auto& s=e->settings;
-            bool enabled=p.at("enabled");
-            if (enabled) standardView(*e);
+            splat_render::setMultiView(s,p.at("enabled").get<bool>());
             if (p.contains("pipeline")) s.multiViewPipeline=p.at("pipeline")=="shared"?0:1;
-            s.multiView=enabled;
             return renderState(*e);
         });
     r.tool("render_core_tail","Enable or tune single-view 3DGS Core-Tail. k counts exact core splats, "
@@ -67,10 +75,7 @@ void renderTools(EditorApi& r,SplatEditor* e) {
         [e](const Json& p){
             requireEditableScene(*e);
             auto& s=e->settings;
-            if (p.value("enabled",true)) {
-                standardView(*e);
-                s.rendermode=RENDERMODE_CORETAIL;
-            } else if (s.rendermode==RENDERMODE_CORETAIL) s.rendermode=RENDERMODE_COLOR;
+            splat_render::setCoreTail(s,p.value("enabled",true));
             s.coreTailK=p.value("k",s.coreTailK);
             s.coreTailCoreAlphaThreshold=p.value("alphaThreshold",s.coreTailCoreAlphaThreshold);
             s.coreTailCoreOpacity=p.value("opacity",s.coreTailCoreOpacity);
@@ -80,14 +85,9 @@ void renderTools(EditorApi& r,SplatEditor* e) {
         "Enabling exits multiview, solid display and Core-Tail. Set enabled=false to return to color.",
         object({{"enabled",boolean()},{"mode",oneOf({"color","depth","normal"})}}),[e](const Json& p){
             requireEditableScene(*e);
-            auto& s=e->settings;
-            if (p.value("enabled",true)) {
-                standardView(*e);
-                s.showSolid=false;
-                s.enableRaDeGeometry=true;
-                auto mode=p.value("mode","color");
-                s.rendermode=mode=="depth"?RENDERMODE_DEPTH:mode=="normal"?RENDERMODE_NORMAL:RENDERMODE_COLOR;
-            } else if (s.enableRaDeGeometry) standardView(*e);
+            const auto mode=p.value("mode","color");
+            splat_render::setRaDe(e->settings,p.value("enabled",true),
+                mode=="depth"?RENDERMODE_DEPTH:mode=="normal"?RENDERMODE_NORMAL:RENDERMODE_COLOR);
             return renderState(*e);
         });
     r.tool("render_resolution","Resize the desktop render window. Use preset 720p, 1080p or 4k, or provide both width "
@@ -103,8 +103,8 @@ void renderTools(EditorApi& r,SplatEditor* e) {
             } else if (!p.contains("preset") && p.contains("width") && p.contains("height")) {
                 w=p.at("width"); h=p.at("height");
             } else throw std::invalid_argument("Choose a preset or specify both width and height.");
-            if (e->settings.splatRenderer==SPLATRENDERER_PERSPECTIVE_CORRECT && ((w+7)/8)*((h+7)/8)>65536)
-                throw std::invalid_argument("Choose 3DGS or a smaller resolution for this tile count.");
+            if (const auto* error=splat_render::get(e->settings.splatRenderer).resolutionError(w,h))
+                throw std::invalid_argument(error);
             auto window=GLRenderer::window;
             if (glfwGetWindowAttrib(window,GLFW_MAXIMIZED)) glfwRestoreWindow(window);
             glfwSetWindowSize(window,w,h);

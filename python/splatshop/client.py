@@ -13,6 +13,8 @@ from .transports import EditorError, Object, Transport, _positive, _remaining
 from .transports.mcp_http import McpHttpTransport
 
 Mode = Literal["replace", "add", "subtract", "intersect"]
+ScreenUnits = Literal["normalized", "pixels"]
+Intersection = Literal["center", "border"]
 
 
 class Transaction:
@@ -97,6 +99,14 @@ class Editor:
     def state(self) -> Object:
         return self.call("editor_state")
 
+    def render_backends(self) -> list[Object]:
+        """Return registered backend IDs, availability at this resolution and supported features."""
+        return self.state()["render"]["backends"]
+
+    def set_renderer(self, renderer: str) -> Object:
+        """Select a registered renderer ID and return the effective render settings."""
+        return self.call("render_set", renderer=renderer)
+
     def capture(self, max_side: int = 1100) -> bytes:
         """Capture the editor viewport including overlays as JPEG bytes."""
         result = self._rpc("tools/call", {"name": "viewport_capture", "arguments": {"maxSide": max_side}})
@@ -161,6 +171,23 @@ class Editor:
         if degrees is not None:
             args["degrees"] = list(degrees)
         return self.call("select_box", **args)
+
+    def select_rectangle(self, id: int, rect: Sequence[float], mode: Mode = "replace", *,
+                         units: ScreenUnits = "normalized", intersection: Intersection = "center") -> Object:
+        """Select through the scene with [left, top, right, bottom] from the top-left."""
+        return self.call("select_rectangle", id=id, rect=list(rect), mode=mode,
+                         units=units, intersection=intersection)
+
+    def select_brush(self, id: int, points: Sequence[Sequence[float]], radius_px: float,
+                     mode: Mode = "replace", *, units: ScreenUnits = "normalized",
+                     intersection: Intersection = "center", min_splat_size_px: float = 0) -> Object:
+        """Select along a stroke. Brush radius and minimum projected major radius use native pixels."""
+        return self.call("select_brush", id=id, points=[list(p) for p in points], radiusPx=radius_px,
+                         mode=mode, units=units, intersection=intersection, minSplatSizePx=min_splat_size_px)
+
+    def select_sphere(self, id: int, center: Sequence[float], radius: float, mode: Mode = "replace") -> Object:
+        """Select by world-space center and radius."""
+        return self.call("select_sphere", id=id, center=list(center), radius=radius, mode=mode)
 
     def undo(self) -> Object:
         return self.call("history_step", action="undo")

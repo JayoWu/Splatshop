@@ -8,6 +8,22 @@ import time
 from . import Lab
 
 
+def _wait_option(args):
+    wait = args.pop("wait", 0)
+    if type(wait) != int or not 0 <= wait <= 60:
+        raise ValueError("wait must be between 0 and 60 seconds")
+    return wait
+
+
+def _poll(lab, job, wait):
+    end = time.monotonic() + wait
+    state = lab.status(job)
+    while state["status"] in ("queued", "running") and time.monotonic() < end:
+        time.sleep(0.2)
+        state = lab.status(job)
+    return state
+
+
 def execute(lab: Lab, action: str, args: dict):
     if type(args) is not dict:
         raise ValueError("Expected JSON object")
@@ -16,6 +32,32 @@ def execute(lab: Lab, action: str, args: dict):
         return lab.skills.catalog()
     if action == "list":
         return lab.list()
+    if action == "capabilities":
+        return lab.providers.capabilities()
+    if action == "providers":
+        return lab.providers.catalog(**p)
+    if action == "assets":
+        return lab.assets.catalog()
+    if action == "asset":
+        return lab.assets.inspect(**p)
+    if action == "compute":
+        wait = _wait_option(p)
+        allowed = {
+            "capability",
+            "provider",
+            "version",
+            "asset",
+            "snapshot",
+            "params",
+            "device",
+            "environment",
+            "timeout",
+            "threads",
+            "max_bytes",
+        }
+        if set(p) - allowed:
+            raise ValueError("Unknown compute options")
+        return _poll(lab, lab.compute(**p), wait)
     if action in ("capture", "start", "skill"):
         snapshot = p.pop("snapshot", None)
         if snapshot is None:
@@ -40,9 +82,7 @@ def execute(lab: Lab, action: str, args: dict):
         if action == "capture":
             return {"snapshot": snapshot}
         source = lab.root / "snapshots" / snapshot
-        wait = p.pop("wait", 0)
-        if type(wait) != int or not 0 <= wait <= 60:
-            raise ValueError("wait must be between 0 and 60 seconds")
+        wait = _wait_option(p)
         options = {
             k: p.pop(k)
             for k in ("params", "device", "model", "timeout", "threads", "max_bytes", "environment")
@@ -57,12 +97,7 @@ def execute(lab: Lab, action: str, args: dict):
             if set(p) != {"code"}:
                 raise ValueError("Provide code and valid run options")
             job = lab.start(source, p["code"], **options)
-        end = time.monotonic() + wait
-        state = lab.status(job)
-        while state["status"] in ("queued", "running") and time.monotonic() < end:
-            time.sleep(0.2)
-            state = lab.status(job)
-        return dict(state, snapshot=snapshot)
+        return dict(_poll(lab, job, wait), snapshot=snapshot)
     job = p.pop("job")
     if action == "status":
         return lab.status(job)

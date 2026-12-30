@@ -1,6 +1,6 @@
 # Splatshop
 
-[English](README.md) · 中文
+[English](README.md) · 中文 · [扩展接入指南](docs/architecture/overview.md) · [验证 Codex MCP](docs/architecture/testing.md)
 
 Splatshop 是一款基于 CUDA 的高斯模型编辑器，可用来清理重建结果、绘制和整理高斯图层。本分支支持在同一视口渲染**静态 3D 高斯、点云、三角网格和 TSOG 4D 高斯**，并集成了 Camera Studio、GaussianSelector、两点测量和多种实验渲染模式。
 

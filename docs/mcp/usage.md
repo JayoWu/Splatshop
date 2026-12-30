@@ -1,5 +1,7 @@
 # 通过 MCP 控制 Splatshop
 
+完整构建提供 **70 个工具、5 个资源**。关闭 GaussianSelector 后为 67 个工具、4 个资源。运行 `python -B scripts/splatshop_mcp_bridge.py --check` 查看实际可执行文件，运行 `python -B scripts/verify_codex_mcp.py` 在新建的 Codex 项目会话中核对完整目录。桥接程序在转发第一条实时命令前，还会对照正在运行的服务检查所有定义。详见[验证与版本排查](../architecture/testing.md)。
+
 Agent 可以先读场景、检查视口，再调用编辑操作。GPU 和界面状态始终由编辑器主线程处理。这个实现借鉴 LichtFeld Studio 的工具注册、状态资源和本机桥接方式，工具名称和参数由 Splatshop 定义。
 
 ## 快速开始
@@ -123,7 +125,7 @@ $env:SPLATSHOP_MCP_OUTPUT_ROOT = (New-Item -ItemType Directory -Force -Path .\bu
 | `color_correction` | `{"brightness":10,"contrast":5,"gamma":1.1,"hue":20,"saturation":0.1,"lightness":0.02}` 与界面调色单位相同。默认只改选区，指定 `id` 和 `selectedOnly:false` 可改整层。绘色和调色保留透明度与高阶球谐系数。 |
 | `align_three_points` | `{"id":23,"points":[[0,0,0],[1,0,0],[0,1,0]]}` 与界面三点配准使用相同的点序和轴向。三个世界点需非共线，默认将平面调平并把重心移到原点。可传第二组 `targetPoints` 按重心和轴向做刚体配准。 |
 
-二维工具使用最近一帧的单视口投影，从左上角起算，默认归一化，传 `"units":"pixels"` 可用原始像素坐标。它们按高斯中心投影穿透选择，可能包含被遮挡的背景。建议先用 `selection_state` 检查，再用三维球或盒做交集。上述编辑可以用 `history_step` 撤销或重做。
+二维工具使用最近一帧的单视口投影，从左上角起算，默认归一化，传 `"units":"pixels"` 可用原始像素坐标。默认用高斯中心判断，传 `"intersection":"border"` 可测试投影椭圆与选区边界的相交。笔刷还可用 `minSplatSizePx` 筛选最小投影长半轴，单位为原生像素。两种模式都穿透遮挡，可能选中背景。详见[选区命中规则](../architecture/editor-command.md)。建议先用 `selection_state` 检查，再用三维球或盒做交集。上述编辑可以用 `history_step` 撤销或重做。
 
 ### P1 Camera Studio
 
@@ -144,7 +146,7 @@ $env:SPLATSHOP_MCP_OUTPUT_ROOT = (New-Item -ItemType Directory -Force -Path .\bu
 
 ### P2 混合场景、测量与渲染
 
-先用 `editor_state` 查图层 ID 和能力。导入、材质、点径和渲染设置需要桌面模式，请先结束交互编辑并关闭 Camera Studio。导入 glTF 和调整材质、点径均可用 `history_step` 撤销或重做。
+先用 `editor_state` 查图层 ID 和能力。`render.backends` 和 `splatshop://render/state` 的 `backends` 给出每个渲染器的 `id`、`available`、限制和 `supports`。选择可用的 `id` 传给 `render_set.renderer`，然后回读实际模式。详见[渲染器接入](../architecture/render-backend.md)。导入、材质、点径和渲染设置需要桌面模式，请先结束交互编辑并关闭 Camera Studio。导入 glTF 和调整材质、点径均可用 `history_step` 撤销或重做。
 
 | 工具 | 示例与行为 |
 |---|---|

@@ -17,6 +17,55 @@ HOST = "127.0.0.1"
 MAX_MESSAGE = 256 * 1024
 
 
+CONTRACT = json.loads(Path(__file__).with_name("mcp_contract.json").read_text(encoding="utf-8"))
+SELECTOR = {"selector_preview", "selector_finish", "selector_state"}
+SELECTOR_URI = "splatshop://selector/state"
+
+
+def check_names(label, actual, expected):
+    names = set(actual)
+    if len(names) != len(actual):
+        raise RuntimeError(f"{label}: duplicate entries")
+    if names != expected:
+        raise RuntimeError(f"{label}: missing {sorted(expected - names)}, unexpected {sorted(names - expected)}")
+
+
+def validate_catalog(catalog, selector=None):
+    """Check the public contract, including builds deliberately omitting GaussianSelector."""
+    tools = {item["name"]: item for item in catalog["tools"]}
+    if selector is None:
+        selector = bool(SELECTOR.intersection(tools))
+    excluded = set() if selector else SELECTOR
+    expected = set(CONTRACT["readOnly"] + CONTRACT["writes"] + CONTRACT["destructive"]) - excluded
+    check_names("tools", [item["name"] for item in catalog["tools"]], expected)
+    check_names("resources", [item["uri"] for item in catalog["resources"]],
+                set(CONTRACT["resources"]) - (set() if selector else {SELECTOR_URI}))
+    for name, tool in tools.items():
+        flags = tool["annotations"]
+        if (flags["readOnlyHint"] is not (name in CONTRACT["readOnly"]) or
+                flags["destructiveHint"] is not (name in CONTRACT["destructive"]) or
+                flags["openWorldHint"] is not False):
+            raise RuntimeError(f"{name}: unexpected editor permissions")
+        schema = tool["inputSchema"]
+        if (not tool["description"].strip() or schema["type"] != "object" or
+                schema["additionalProperties"] is not False or
+                not set(schema["required"]) <= schema["properties"].keys()):
+            raise RuntimeError(f"{name}: invalid tool schema")
+    tx = tools["editor_transaction"]["inputSchema"]["properties"]["commands"]["items"]
+    check_names("transaction commands", tx["properties"]["name"]["enum"], set(CONTRACT["transactions"]))
+    jobs = tools["job_start"]["inputSchema"]["properties"]["name"]
+    check_names("job commands", jobs["enum"], set(CONTRACT["jobs"]) - excluded)
+
+
+def compare_catalogs(expected, actual):
+    for key, field in (("tools", "name"), ("resources", "uri")):
+        reference = {entry[field]: entry for entry in expected[key]}
+        check_names(key, [entry[field] for entry in actual[key]], set(reference))
+        for entry in actual[key]:
+            if entry != reference[entry[field]]:
+                raise RuntimeError(f"{entry[field]}: definition differs from --mcp-catalog")
+
+
 def executable() -> Path:
     if override := os.environ.get("SPLATSHOP_EXECUTABLE"):
         return Path(override).expanduser().resolve(strict=True)
@@ -73,7 +122,12 @@ class Bridge:
         metadata = subprocess.check_output([str(self.exe), "--mcp-catalog"], cwd=ROOT,
                                            stdin=subprocess.DEVNULL, timeout=15,
                                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        self.catalog = json.loads(metadata)
+        try:
+            self.catalog = json.loads(metadata)
+            validate_catalog(self.catalog)
+        except (KeyError, TypeError, ValueError, RuntimeError) as exc:
+            raise RuntimeError(f"Incompatible Splatshop catalog from {self.exe}: {exc}. "
+                               "Rebuild the editor or set SPLATSHOP_EXECUTABLE, then reconnect MCP.") from exc
 
     def connect(self) -> None:
         if self.attached:
@@ -97,7 +151,18 @@ class Bridge:
                 if self.child.poll() is not None or time.monotonic() >= deadline:
                     raise RuntimeError("Editor startup failed or timed out. Check --mcp and the configured port.")
                 time.sleep(0.2)
-        # Never auto-restart a stopped session or repeat an edit after I/O failure.
+        # An already-running editor can be from another build. Check it once,
+        # before forwarding any command. Never retry a state-changing request.
+        try:
+            live = {}
+            for key in ("tools", "resources"):
+                reply = transport(self.port, {"jsonrpc": "2.0", "id": f"bridge-{key}",
+                                              "method": f"{key}/list", "params": {}})
+                live[key] = reply["result"][key]
+            compare_catalogs(self.catalog, live)
+        except (KeyError, TypeError, RuntimeError) as exc:
+            raise RuntimeError(f"Cannot verify editor on port {self.port} against {self.exe}: {exc}. "
+                               "Check the port and restart the matching editor.") from exc
         self.attached = True
 
     def handle(self, request):
@@ -144,7 +209,13 @@ def error(identifier, code, message):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--no-launch", action="store_true", help="Only attach to an already enabled editor")
-    bridge = Bridge(not parser.parse_args().no_launch)
+    parser.add_argument("--check", action="store_true", help="Validate the compiled catalog without opening the editor")
+    options = parser.parse_args()
+    bridge = Bridge(not options.no_launch)
+    if options.check:
+        print(json.dumps({"executable": str(bridge.exe), "tools": len(bridge.catalog["tools"]),
+                          "resources": len(bridge.catalog["resources"])}))
+        return
     for line in sys.stdin.buffer:
         req = None
         try:

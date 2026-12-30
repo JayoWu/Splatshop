@@ -292,17 +292,6 @@ void SplatEditor::render(){
 			targets.push_back(makeTarget(3, rightWidth, bottomHeight,
 				glm::lookAt(center + vec3(distance, 0.0f, 0.0f), center, vec3(0.0f, 0.0f, 1.0f)), true));
 
-			int savedRenderer = settings.splatRenderer;
-			bool savedSoA = settings.renderSoA;
-			bool savedBandwidth = settings.renderBandwidth;
-			bool savedFragIntersections = settings.renderFragIntersections;
-			bool savedRaDe = settings.enableRaDeGeometry;
-			settings.splatRenderer = SPLATRENDERER_3DGS;
-			settings.renderSoA = false;
-			settings.renderBandwidth = false;
-			settings.renderFragIntersections = false;
-			settings.enableRaDeGeometry = false;
-
 			if(settings.multiViewPipeline == 0){
 				// Shared-MultiView: one scene/Gaussian submission feeding four targets.
 				draw(&scene, targets);
@@ -315,12 +304,6 @@ void SplatEditor::render(){
 					target = singleTarget[0];
 				}
 			}
-
-			settings.splatRenderer = savedRenderer;
-			settings.renderSoA = savedSoA;
-			settings.renderBandwidth = savedBandwidth;
-			settings.renderFragIntersections = savedFragIntersections;
-			settings.enableRaDeGeometry = savedRaDe;
 
 			Rectangle viewports[4] = {
 				{0.0f, float(bottomHeight), float(leftWidth), float(topHeight)},

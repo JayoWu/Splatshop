@@ -22,6 +22,12 @@ if(SPLATSHOP_ENABLE_MCP)
     target_sources(${TARGET_NAME} PRIVATE src/mcp/EditorHost.cpp)
     target_link_libraries(${TARGET_NAME} splatshop_mcp)
     target_compile_definitions(${TARGET_NAME} PRIVATE SPLATSHOP_ENABLE_MCP=1)
+    if(SPLATSHOP_BUILD_EDITOR_TESTS AND Python3_Interpreter_FOUND)
+        add_test(NAME mcp_catalog COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/architecture/test_catalog.py"
+            "$<TARGET_FILE:${TARGET_NAME}>" "${SPLATSHOP_ENABLE_GAUSSIAN_SELECTOR}")
+        set_tests_properties(mcp_catalog PROPERTIES TIMEOUT 45)
+    endif()
 endif()
 if(SPLATSHOP_BUILD_MCP_TESTS)
     enable_testing()

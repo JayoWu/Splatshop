@@ -1,6 +1,6 @@
 # Splatshop
 
-English · [中文](README.zh-CN.md)
+English · [中文](README.zh-CN.md) · [Extension guide](docs/architecture/overview.md) · [Verify Codex MCP](docs/architecture/testing.md)
 
 Paper: [Splatshop: Efficiently Editing Large Gaussian Splat Models](https://diglib.eg.org/bitstream/handle/10.1111/cgf70214/cgf70214.pdf), Markus Schütz, Christoph Peters, Florian Hahlbohm, Elmar Eisemann, Marcus Magnor, Michael Wimmer, Computer Graphics Forum 2025
 
