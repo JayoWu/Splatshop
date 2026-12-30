@@ -40,6 +40,30 @@ $ply = 'E:\CloudPointTest\data\models\truck\point_cloud\iteration_30000\point_cl
 | 形变 | `mesh_proxy_preview` | `{"bend":-0.6,"wireframe":true}`。只更新提供的字段，弯曲和扭转使用弧度 |
 | 收尾 | `mesh_proxy_finish` | `action` 可为 `edit_boxes`、`reset`、`discard` 或 `keep`。最后一项创建可撤销的新图层并隐藏原图层，可随后调用 `scene_save` 保存工程 |
 
+### 在水晶球里预览 Truck
+
+先在标准 3DGS 单视图中选中车身和轮胎，结束当前工具并关闭 Mesh Proxy、Camera Studio。可以把以下任务交给 Agent。
+
+> 先保存当前相机和渲染设置。确认选区非空后，用 Crystal 水晶球只预览选中的高斯。自动拟合球心和半径，保持观察方向，把球放在画面中央。分别给我看 Studio 环境和关闭玻璃效果的截图，最后还原相机和渲染设置。保留选区和源图层。
+
+1. 用 `editor_state` 保存 `camera` 和 `render`，确认图层加载完成。用 `selection_state` 检查 `selected`。如果需要展示整片可见场景，可将下方的 `selectionOnly` 设为 `false`。空选区开启此选项时，球内只剩环境。
+2. 调用 `render_set`，传入以下参数。Crystal 保留球内高斯的原始位置，自动隐藏选区高亮。若要反演环拍场景，可改用 `natural`（保留自然轮廓）或 `glass`（折进玻璃球壳）。
+
+```json
+{
+  "renderer": "inversphere",
+  "inversphere": {
+    "style": "crystal", "autoFit": true, "selectionOnly": true, "amount": 1,
+    "floaterFilter": 0.5, "stretchLimit": 0.6,
+    "glass": 0.65, "ior": 1.38, "dispersion": 0.22, "environment": "studio"
+  }
+}
+```
+
+3. `autoFit` 只在本次请求中生效，不能与 `center`、`radius`、`farDistance` 同传。它优先拟合选区，否则根据可见高斯估算范围。读取返回值的 `inversphere.center` 和 `inversphere.radius`，再用 `camera_set` 指定 `target` 和相机距离，省略 `yaw`、`pitch` 可保持朝向。默认视场角下的横向视口可先试球半径的 3 倍。[精确取景公式与参数表](../architecture/render-backend.md#微缩水晶球)
+4. 用 `viewport_capture` 截图，再向 `render_set` 传 `{"inversphere":{"glass":0}}`，等下一帧后再截图。此时球面裁剪仍然生效。可单独传 `{"inversphere":{"environment":"dark"}}` 切换暗色环境，需将玻璃强度调回正值才能看到差异。
+5. 用 `render_set` 还原保存的 `renderer` 和 `inversphere`，用 `camera_set` 还原 `target`、`radius`、`yaw`、`pitch`。预览不增加撤销记录。该后端仅提供彩色画面，屏幕选区、测量和深度查询需切回 `3dgs`。
+
 ### 其他工具
 
 | 工具 | 能做什么 |
@@ -49,7 +73,7 @@ $ply = 'E:\CloudPointTest\data\models\truck\point_cloud\iteration_30000\point_cl
 | `layer_set`、`history_step` | 选择图层、控制可见性、设置三行四列的局部仿射变换。变换、应用选区与保留代理可撤销或重做 |
 | `camera_set` | 按 `frameLayer` 对准图层，或设置 `target`、`radius`、`yaw`、`pitch`。相机角度使用弧度 |
 | `camera_studio` | 打开或关闭面板、添加当前视角为关键帧、播放、暂停或跳转。至少两个关键帧才能回放 |
-| `render_set` | 切换 `3dgs`、`perspective`、`sort_free`、[`inversphere`](../architecture/render-backend.md#微缩水晶球)，设置网格、坐标轴、高斯尺寸和球面反演参数 |
+| `render_set` | 切换 `3dgs`、`perspective`、`sort_free`、[`inversphere`](../architecture/render-backend.md#微缩水晶球)，设置网格、坐标轴、高斯尺寸、反演或水晶球参数 |
 | `tsog_playback` | 按图层 ID 快进、暂停、播放、调速和循环，时间单位为秒 |
 | `selector_preview`、`selector_state`、`selector_finish` | 在单视图标准 3DGS 中提交矩形 ROI 和前景、背景种子，轮询后应用或取消。坐标以视口左上角为原点，归一化到 0–1，笔刷半径用原始视口像素。应用后可用 `mesh_proxy_build` 的 `selection` 来源 |
 

@@ -394,6 +394,29 @@ void kernel_buildCov3D(GaussianData model){
 	model.cov3d[splatIndex] = packed;
 }
 
+#include "./render/SphereSupport.h"
+
+extern "C" __global__
+void kernel_sphereSupport(CommonLaunchArgs args, RenderTarget target, GaussianData model){
+	const unsigned i = cg::this_grid().thread_rank();
+	if(i >= model.count || !target.sphereSupport || (model.flags[i] & FLAGS_DELETED)) return;
+	const auto& s = args.uniforms.inversphere;
+	if(s.style == INVERSPHERE_CRYSTAL && s.selectionOnly && !(model.flags[i] & FLAGS_SELECTED)) return;
+	const float opacity = model.tsogOpacity ? model.tsogOpacity[i] : Color::normalize(model.color[i].a);
+	if(!(opacity > 0.025f)) return;
+	const vec3 offset = vec3(model.transform * vec4(model.position[i], 1.0f))
+	                  - vec3(s.centerX, s.centerY, s.centerZ);
+	const float r = length(offset);
+	if(s.style != INVERSPHERE_CRYSTAL &&
+	   ((s.style == INVERSPHERE_GLASS && r < s.radius) || (s.farDistance > 0.0f && r > s.farDistance))) return;
+	sphere_inversion::Stencil sample;
+	if(!sphere_inversion::stencil(s, offset, r, opacity, sample)) return;
+	for(unsigned j = 0; j < 8; ++j){
+		const unsigned mass = sample.deposit(sample.weight(j));
+		if(mass) atomicAdd(target.sphereSupport + sample.index(j), mass);
+	}
+}
+
 // stages the model for rasterization, meaning it creates tile fragments for each tile the splat overlaps, and adds it to the staging buffer.
 // Much of the math here is from https://github.com/mkkellogg/GaussianSplats3D
 extern "C" __global__
@@ -424,18 +447,25 @@ void kernel_stageSplats(
 
 	vec3 splatPos = model.position[splatIndex];
 	vec4 worldPos = world * vec4(splatPos, 1.0f);
-	const bool inverted = args.uniforms.splatRenderer == SPLATRENDERER_INVERSPHERE &&
-	                      args.uniforms.inversphere.amount != 0.0f;
+	const auto& sphere = args.uniforms.inversphere;
+	const bool preview = args.uniforms.splatRenderer == SPLATRENDERER_INVERSPHERE && sphere.amount != 0.0f;
+	const bool inverted = preview && sphere.style != INVERSPHERE_CRYSTAL;
+	const bool crystal = preview && !inverted;
+	const bool masked = crystal && sphere.selectionOnly && !(model.flags[splatIndex] & FLAGS_SELECTED);
+	if(masked && sphere.amount == 1.0f) return;
 	sphere_inversion::Profile profile;
 	vec3 axis(0.0f);
-	if(inverted){
-		const auto& settings = args.uniforms.inversphere;
-		const vec3 center(settings.centerX, settings.centerY, settings.centerZ);
-		const vec3 offset = vec3(worldPos) - center;
-		const float r = length(offset);
-		if(!sphere_inversion::evaluate(settings, r, profile)) return;
-		if(r > 0.0f) axis = offset / r;
-		worldPos = vec4(center + offset * profile.tangential, 1.0f);
+	vec3 offset(0.0f);
+	float distance = 0.0f;
+	if(preview){
+		const vec3 center(sphere.centerX, sphere.centerY, sphere.centerZ);
+		offset = vec3(worldPos) - center;
+		distance = length(offset);
+		if(!sphere_inversion::evaluate(sphere, distance, profile)) return;
+		if(inverted){
+			if(distance > 0.0f) axis = offset / distance;
+			worldPos = vec4(center + offset * profile.tangential, 1.0f);
+		}
 	}
 	// Both the sort key and the stored depth must use the mapped center.
 	vec4 viewPos = view * worldPos;
@@ -456,7 +486,7 @@ void kernel_stageSplats(
 	// if(grid.thread_rank() == 0) printf("%llu\n", uint64_t(model.depth));
 	// if(grid.thread_rank() == 0) printf("%llu\n", uint64_t(model.flags));
 
-	if(inverted && !(isfinite(ndc.x) && isfinite(ndc.y) && isfinite(ndc.w) && isfinite(viewPos.z))) return;
+	if(preview && !(isfinite(ndc.x) && isfinite(ndc.y) && isfinite(ndc.w) && isfinite(viewPos.z))) return;
 	float cameraDepth = -viewPos.z;
 	if(target.projectionMode == PROJECTION_PERSPECTIVE && ndc.w <= 0.0f) return;
 	if(target.projectionMode == PROJECTION_ORTHOGRAPHIC && cameraDepth <= 0.0f) return;
@@ -482,14 +512,14 @@ void kernel_stageSplats(
 	vec4 color = inverted && model.tsogDC
 		? sampleTsogColor(model, splatIndex, sourceDir, shWeight)
 		: sampleSplatColor(model, splatIndex, worldView);
-	const bool directSH = target.cameraPreview || inverted;
+	const bool directSH = target.cameraPreview || preview;
 
 	// WIP: SHs not yet robust under model and splat transformations
 	constexpr int updateOverXFrames = 10;
 	// if(false)
 	if(directSH || (!model.tsogDC && model.shDegree > 0 && !model.color_resolved[splatIndex]) ||
 	   splatIndex % updateOverXFrames == args.uniforms.frameCount % updateOverXFrames)
-	if(!target.isRight || inverted)
+	if(!target.isRight || preview)
 	if(!model.tsogDC && model.shDegree > 0){
 		// if(splatIndex == 0) printf("model.numSHCoefficients: %d \n", model.numSHCoefficients);
 		// int64_t offset = splatIndex * 45;
@@ -547,7 +577,6 @@ void kernel_stageSplats(
 	}
 
 
-	if(inverted) color.a *= profile.opacity;
 	vec4 quat = model.quaternion[splatIndex];
 
 	// int8_t qw = quat.w * 127.0f;
@@ -574,6 +603,27 @@ void kernel_stageSplats(
 			packed.m13, packed.m23, packed.m33);
 	}else{
 		cov3D = rotation * scale * scale * transpose(rotation);
+	}
+
+	float worldSigma = 0.0f;
+	if(preview && (!inverted || sphere.floaterFilter > 0.0f)){
+		// Bound the largest world-space sigma by the row sums of B^T B.
+		// Exact for orthogonal axes, conservative under layer shear.
+		const mat3 B = mat3(world) * rotation * scale;
+		const mat3 gram = transpose(B) * B;
+		const float xy = fabsf(gram[0][1]), xz = fabsf(gram[0][2]), yz = fabsf(gram[1][2]);
+		worldSigma = sqrtf(fmaxf(gram[0][0] + xy + xz,
+		                  fmaxf(gram[1][1] + xy + yz, gram[2][2] + xz + yz)));
+		if(!isfinite(worldSigma)) return;
+		if(!inverted){
+			const float wall = sphere_inversion::wallScale(sphere, distance, worldSigma);
+			cov3D *= wall * wall;
+			// Also fade the minimum-pixel footprint at the wall.
+			if(distance <= sphere.radius && worldSigma > 0.0f){
+				const float rim = sphere_inversion::ramp(0.0f, 0.25f, (sphere.radius - distance) / worldSigma);
+				profile.opacity = 1.0f - sphere_inversion::ramp(0.0f, 1.0f, sphere.amount) * (1.0f - rim);
+			}
+		}
 	}
 
 	// RaDe-GS: build the ray-space plane once per Gaussian.  The standard
@@ -705,11 +755,11 @@ void kernel_stageSplats(
 	float b = cov2Dv.y;
 	float eigenValue1, eigenValue2;
 	vec2 eigenVector1;
-	if (model.tsogDC || inverted) {
+	if (model.tsogDC || preview) {
 		// At r = D the mapped covariance can have rank one, or even zero.
-		if(inverted && !(isfinite(a) && isfinite(b) && isfinite(d))) return;
+		if(preview && !(isfinite(a) && isfinite(b) && isfinite(d))) return;
 		eigenVector1 = tsogProjectedAxes(a, b, d, eigenValue1, eigenValue2);
-		if(inverted && !isfinite(eigenValue1)) return;
+		if(preview && !isfinite(eigenValue1)) return;
 	} else {
 		float D = a * d - b * b;
 		float trace = a + d;
@@ -741,6 +791,25 @@ void kernel_stageSplats(
 
 	float splatScale = args.uniforms.splatSize;
 	const float sqrt8 = sqrt(8.0f);
+
+	if(preview){
+		if(sphere.floaterFilter > 0.0f || sphere.stretchLimit > 0.0f){
+			float neighbors = 4.0f; // Missing support data must not erase details.
+			sphere_inversion::Stencil sample;
+			if(target.sphereSupport && sphere.floaterFilter > 0.0f &&
+			   sphere_inversion::stencil(sphere, offset, distance, color.a, sample))
+				neighbors = sample.neighbors(target.sphereSupport);
+			const float footprint = sqrt8 * sqrtf(eigenValue1) * splatScale / min(target.width, target.height);
+			const float aspect = sqrtf(eigenValue1 / eigenValue2);
+			const float shorten = sphere_inversion::majorScale(sphere, footprint, aspect);
+			eigenValue1 *= shorten * shorten;
+			color.a *= sphere_inversion::filterOpacity(sphere, neighbors, color.a, distance,
+			                                          worldSigma, footprint, aspect);
+		}
+		color.a *= profile.opacity;
+		if(masked) color.a *= 1.0f - sphere_inversion::ramp(0.0f, 1.0f, sphere.amount);
+		if(!(color.a > 0.0f)) return;
+	}
 
 	vec2 _basisVector1 = eigenVector1 * splatScale * min(sqrt8 * sqrt(eigenValue1), MAX_SCREENSPACE_SPLATSIZE);
 	vec2 _basisVector2 = eigenVector2 * splatScale * min(sqrt8 * sqrt(eigenValue2), MAX_SCREENSPACE_SPLATSIZE);
@@ -800,7 +869,8 @@ void kernel_stageSplats(
 	if (!model.tsogDC) color = applyColorCorrection(color, colorCorrection);
 
 	uint32_t flags = model.flags[splatIndex];
-	if(target.cameraPreview || model.meshProxyMask) flags &= ~(FLAGS_SELECTED | FLAGS_HIGHLIGHTED | FLAGS_HIGHLIGHTED_NEGATIVE);
+	if(target.cameraPreview || model.meshProxyMask || crystal)
+		flags &= ~(FLAGS_SELECTED | FLAGS_HIGHLIGHTED | FLAGS_HIGHLIGHTED_NEGATIVE);
 	if(model.meshProxyMask && model.meshProxyMask[splatIndex])
 		color = mix(color, vec4(0.07f, 1.0f, 0.50f, color.a), 0.56f);
 
@@ -1413,13 +1483,13 @@ void kernel_clearFramebuffer(CommonLaunchArgs args, RenderTarget target){
 
 	uint64_t clear = DEFAULT_PIXEL;
 	const auto& sphere = args.uniforms.inversphere;
-	if(args.uniforms.splatRenderer == SPLATRENDERER_INVERSPHERE &&
-	   sphere.style == INVERSPHERE_NATURAL && sphere.amount > 0.0f){
-		// Keep the clear depth and alpha. Fade from the editor's RGB to #0d0d0d.
+	if(args.uniforms.splatRenderer == SPLATRENDERER_INVERSPHERE && sphere.amount > 0.0f){
+		// Preserve depth and alpha. Glass and crystal composites start over black.
+		const float level = sphere.style == INVERSPHERE_NATURAL ? 13.0f : 0.0f;
 		clear &= ~uint64_t(0x00ffffffu);
 		for(int shift = 0; shift < 24; shift += 8){
 			float channel = float((BACKGROUND_COLOR >> shift) & 0xffu);
-			clear |= uint32_t(channel + (13.0f - channel) * sphere.amount + 0.5f) << shift;
+			clear |= uint32_t(channel + (level - channel) * sphere.amount + 0.5f) << shift;
 		}
 	}
 	target.framebuffer[pixelID] = clear;
@@ -1880,3 +1950,4 @@ void kernel_render_gaussians_perspectivecorrect(
 // #include "./render/render_gaussians_fetchfilter.cuh"
 #include "./render/render_heatmap.cuh"
 #include "./render/render_inversphere.cuh"
+#include "./render/inversphere_samples.cuh"

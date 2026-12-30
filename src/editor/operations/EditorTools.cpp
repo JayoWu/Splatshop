@@ -4,6 +4,7 @@
 #include "hybrid_scene/MeshStyle.h"
 #include "tsog/TsogSceneNode.h"
 #include "mesh_proxy/Control.h"
+#include "editor/queries/InversphereFit.h"
 #include "editor/queries/SceneState.h"
 #include "editor/EditorAccess.h"
 #include "editor/Transaction.h"
@@ -169,15 +170,20 @@ void registerEditorTools(EditorApi& r,SplatEditor* e) {
         });
     auto rendererIds=Json::array();
     for (const auto& backend:splat_render::backends) rendererIds.push_back(backend.id);
-    const auto inversion=object({{"style",oneOf({"natural","glass"})},
+    const auto inversion=object({{"style",oneOf({"natural","glass","crystal"})},{"autoFit",boolean()},
                                  {"center",xyz()},{"radius",num(std::numeric_limits<float>::min(),1e9)},
                                  {"farDistance",num(0,1e9)},{"compression",num(0,1e9)},
-                                 {"amount",num(0,1)},{"glass",num(0,1)}});
+                                 {"amount",num(0,1)},{"glass",num(0,1)},
+                                 {"floaterFilter",num(0,1)},{"stretchLimit",num(0,1)},
+                                 {"ior",num(1,2)},{"dispersion",num(0,1)},
+                                 {"selectionOnly",boolean()},{"environment",oneOf({"studio","dark"})}});
     r.tool("render_set","Choose a Gaussian renderer, grid, axes and splat size. See editor_state.render.backends. "
-        "Patch inversphere independently or set renderer=inversphere to enable it. Style natural (default) folds "
-        "near geometry too. Style glass clips the interior and adds a glass shell. World-space center and radius>0, "
-        "farDistance=0 for infinity or greater than radius, compression>=0, amount and glass in [0,1]. "
-        "The camera and source layers are unchanged.",
+        "Patch inversphere independently or set renderer=inversphere. Natural (default) folds the scene, glass "
+        "inverts the exterior into a shell, crystal keeps interior splats in place with refraction. "
+        "Crystal selectionOnly hides unselected splats without deleting them. "
+        "Use autoFit=true for selected splats or otherwise visible Gaussians. Omit center, radius and farDistance "
+        "when fitting. Manual world-space radius>0, farDistance=0 for infinity or greater than radius. "
+        "Camera and source layers stay unchanged.",
         object({{"renderer",oneOf(rendererIds)},{"grid",boolean()},
                {"axes",boolean()},{"splatSize",num(0.01,10)},{"inversphere",inversion}}),[e](const Json& p){
             auto& s=e->settings;
@@ -186,8 +192,14 @@ void registerEditorTools(EditorApi& r,SplatEditor* e) {
             auto next=s.inversphere;
             if (p.contains("inversphere")) {
                 const auto& patch=p.at("inversphere");
-                if (patch.contains("style"))
-                    next.style=patch.at("style")=="natural"?INVERSPHERE_NATURAL:INVERSPHERE_GLASS;
+                const bool autoFit=patch.value("autoFit",false);
+                if (autoFit && (patch.contains("center") || patch.contains("radius") || patch.contains("farDistance")))
+                    throw std::invalid_argument("Omit center, radius and farDistance when using autoFit.");
+                if (patch.contains("style")) {
+                    const auto& style=patch.at("style");
+                    next.style=style=="natural"?INVERSPHERE_NATURAL:
+                               style=="glass"?INVERSPHERE_GLASS:INVERSPHERE_CRYSTAL;
+                }
                 if (patch.contains("center")) {
                     const auto center=readVec(patch.at("center"));
                     next.centerX=center.x;
@@ -200,8 +212,20 @@ void registerEditorTools(EditorApi& r,SplatEditor* e) {
                 next.compression=patch.value("compression",next.compression);
                 next.amount=patch.value("amount",next.amount);
                 next.glass=patch.value("glass",next.glass);
-                if (next.radius<=0) throw std::invalid_argument("Inversphere radius must be positive.");
-                if (farDistance>0 && next.farDistance<=next.radius)
+                next.floaterFilter=patch.value("floaterFilter",next.floaterFilter);
+                next.stretchLimit=patch.value("stretchLimit",next.stretchLimit);
+                next.ior=patch.value("ior",next.ior);
+                next.dispersion=patch.value("dispersion",next.dispersion);
+                next.selectionOnly=patch.value("selectionOnly",next.selectionOnly);
+                if (patch.contains("environment")) next.environment=patch.at("environment")=="studio"?0:1;
+                if (autoFit) {
+                    requireEditableScene(*e);
+                    next=fitInversphere(*e,next);
+                }
+                if (!(next.radius>0 && next.radius<=1e9f))
+                    throw std::invalid_argument("Inversphere radius must be positive and at most 1e9.");
+                if ((!autoFit && farDistance>0 && next.farDistance==0) ||
+                    !(next.farDistance==0 || (next.farDistance>next.radius && next.farDistance<=1e9f)))
                     throw std::invalid_argument("Inversphere farDistance must be 0 (infinite) or greater than radius.");
             }
             if (p.contains("renderer")) setRenderer(*e,p.at("renderer").get<std::string>());

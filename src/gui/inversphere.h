@@ -46,7 +46,20 @@ struct InverspherePanel {
         }
     } playback;
 
-    void frame(SplatEditor& editor, bool fromCamera) {
+    void autoFit(SplatEditor& editor) {
+        const auto& api=editor.editorRuntime->api();
+        const auto previous=api.read("splatshop://render/state").at("inversphere");
+        api.invoke("render_set",{{"inversphere",{{"autoFit",true},{"amount",1}}}});
+        try {
+            // The subject lies on the far hemisphere after inversion.
+            frame(editor,false,editor.settings.inversphere.style!=INVERSPHERE_CRYSTAL);
+        } catch (...) {
+            api.invoke("render_set",{{"inversphere",previous}});
+            throw;
+        }
+    }
+
+    void frame(SplatEditor& editor, bool fromCamera, bool opposite=false) {
         playback.playing=false;
         const auto& api=editor.editorRuntime->api();
         auto orbit=*Runtime::controls;
@@ -63,6 +76,8 @@ struct InverspherePanel {
             radius=(b.style==INVERSPHERE_NATURAL?0.35:0.6)*orbit.radius;
             render["inversphere"]={{"center",{center.x,center.y,center.z}},{"radius",radius},
                                    {"farDistance",0},{"amount",1}};
+        }
+        if (fromCamera || opposite) {
             // View the hemisphere that contains the original orbit target.
             camera["yaw"]=std::remainder(orbit.yaw+glm::pi<double>(),2*glm::pi<double>());
             camera["pitch"]=-orbit.pitch;
@@ -132,6 +147,7 @@ struct InverspherePanel {
         }
         ImGui::SetNextWindowPos({12,118},ImGuiCond_Appearing);
         ImGui::SetNextWindowCollapsed(false,ImGuiCond_Appearing);
+        ImGui::SetNextWindowSizeConstraints({326,0},{326,std::max(160.0f,ImGui::GetIO().DisplaySize.y-130)});
         ImGui::SetNextWindowSize({326,0},ImGuiCond_Always);
         const bool visible=ImGui::Begin("Inversphere",nullptr,ImGuiWindowFlags_NoSavedSettings);
         try {
@@ -157,39 +173,79 @@ struct InverspherePanel {
         ImGui::RadioButton("Natural",&style,INVERSPHERE_NATURAL);
         ImGui::SameLine();
         ImGui::RadioButton("Glass",&style,INVERSPHERE_GLASS);
+        ImGui::SameLine();
+        ImGui::RadioButton("Crystal",&style,INVERSPHERE_CRYSTAL);
+        const bool natural=style==INVERSPHERE_NATURAL;
+        const bool crystal=style==INVERSPHERE_CRYSTAL;
         if (style!=s.inversphere.style) {
             playback.playing=false;
-            api.invoke("render_set",{{"inversphere",{{"style",style==INVERSPHERE_NATURAL?"natural":"glass"}}}});
+            api.invoke("render_set",{{"inversphere",{{"style",natural?"natural":crystal?"crystal":"glass"}}}});
             error.clear();
         }
-        const bool natural=style==INVERSPHERE_NATURAL;
-        ImGui::TextWrapped("%s",natural
-            ? "Radius sets the scale. Nearby splats can extend beyond it."
-            : "The sphere clips nearby splats and adds a glass shell.");
-        ImGui::TextWrapped("Click From camera to wrap the current view. Left-drag in the viewport to orbit.");
+        if (crystal) ImGui::TextWrapped("Keep splats in place inside the sphere and hide the outside. Auto fit uses the selection or visible Gaussians.");
+        else if (natural) ImGui::TextWrapped("Invert the scene. Nearby splats can extend beyond the reference radius.");
+        else ImGui::TextWrapped("Invert the outside of the sphere into a glass shell. Nearby splats are clipped.");
         control(canFrame(editor),[&]{
-            if (ImGui::Button("From camera")) { frame(editor,true); error.clear(); }
+            if (ImGui::Button("Auto fit")) { autoFit(editor); error.clear(); }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Center on the eye and frame the original subject.\nResets the far limit and temporarily hides panels, grid and axes.");
+                ImGui::SetTooltip("Use selected splats, or visible Gaussians if none are selected.\nView the subject from the opposite side after inversion.");
             ImGui::SameLine();
             if (ImGui::Button("Fit sphere")) { frame(editor,false); error.clear(); }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Frame the current center and radius without recomputing them.");
             ImGui::SameLine();
             control(!savedCamera.is_null(),[&]{
                 if (ImGui::Button("Restore 3DGS")) { restore(editor); error.clear(); }
             });
+            if (!crystal) {
+                if (ImGui::Button("From camera")) { frame(editor,true); error.clear(); }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Use the current eye as the center and frame the original subject.");
+            }
         });
+        if (s.splatRenderer!=SPLATRENDERER_INVERSPHERE) return;
         if (!canFrame(editor)) ImGui::TextWrapped("Close Camera Studio and use desktop mode to frame.");
-        ImGui::Separator();
         auto b=s.inversphere;
-        const float step=std::max(0.00001f,b.radius*0.005f);
         const auto clamp=ImGuiSliderFlags_AlwaysClamp;
         Json patch=Json::object();
+        ImGui::PushItemWidth(176);
+        if (ImGui::CollapsingHeader("Sphere",ImGuiTreeNodeFlags_DefaultOpen))
+            sphereControls(b,patch);
+        playbackControls(b,patch);
+        if (ImGui::CollapsingHeader("Splat filtering",ImGuiTreeNodeFlags_DefaultOpen)) {
+            if (ImGui::SliderFloat("Floater filter",&b.floaterFilter,0,1,"%.2f",clamp))
+                patch["floaterFilter"]=b.floaterFilter;
+            if (ImGui::SliderFloat("Stretch limit",&b.stretchLimit,0,1,"%.2f",clamp))
+                patch["stretchLimit"]=b.stretchLimit;
+        }
+        if (!natural && ImGui::CollapsingHeader("Optics",ImGuiTreeNodeFlags_DefaultOpen))
+            opticsControls(b,patch);
+        ImGui::PopItemWidth();
+        if (!patch.empty()) {
+            api.invoke("render_set",{{"inversphere",patch}});
+            error.clear();
+        }
+    }
+
+    static void sphereControls(SphereInversionSettings& b, Json& patch) {
+        const auto clamp=ImGuiSliderFlags_AlwaysClamp;
+        const float step=std::max(0.00001f,b.radius*0.005f);
+        const bool crystal=b.style==INVERSPHERE_CRYSTAL;
         float center[]={b.centerX,b.centerY,b.centerZ};
         if (ImGui::DragFloat3("Center",center,step,-1e9f,1e9f,"%.4f",clamp))
             patch["center"]={center[0],center[1],center[2]};
-        const float limit=b.farDistance>0 ? std::nextafter(b.farDistance,0.0f) : 1e9f;
-        if (ImGui::DragFloat("Radius",&b.radius,step,1e-6f,limit,"%.5f",clamp))
+        const float limit=!crystal && b.farDistance>0 ? std::nextafter(b.farDistance,0.0f) : 1e9f;
+        if (ImGui::DragFloat("Radius",&b.radius,step,1e-6f,limit,"%.5f",clamp)) {
             patch["radius"]=b.radius;
+            // A hidden far limit from a previous style must not block a larger crystal.
+            if (crystal && b.farDistance>0 && b.radius>=b.farDistance) patch["farDistance"]=0;
+        }
+        ImGui::TextDisabled("World units. Ctrl-click a value to type.");
+        if (crystal) {
+            if (ImGui::Checkbox("Selection only",&b.selectionOnly)) patch["selectionOnly"]=b.selectionOnly;
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Show only selected Gaussians in this crystal. An empty selection leaves an empty shell.");
+            return;
+        }
         bool infinite=b.farDistance==0;
         if (ImGui::Checkbox("Infinite far distance",&infinite))
             patch["farDistance"]=b.farDistance=infinite?0.0f:std::min(1e9f,10*b.radius);
@@ -199,26 +255,33 @@ struct InverspherePanel {
         if (ImGui::DragFloat("Compression",&b.compression,0.1f,0,1e9f,"%.2f",clamp))
             patch["compression"]=b.compression;
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Zero gives standard sphere inversion with an infinite far distance.");
-        if (ImGui::SliderFloat("Amount",&b.amount,0,1,"%.2f",clamp)) patch["amount"]=b.amount;
+    }
+
+    void playbackControls(SphereInversionSettings& b, Json& patch) {
+        const bool crystal=b.style==INVERSPHERE_CRYSTAL;
+        if (ImGui::SliderFloat("Amount",&b.amount,0,1,"%.2f",ImGuiSliderFlags_AlwaysClamp)) patch["amount"]=b.amount;
         if (ImGui::IsItemActive()) playback.playing=false;
         control(b.amount<1 && !(playback.playing && playback.goal==1),[&]{
-            if (ImGui::Button("Fold")) playback.begin(b,1);
+            if (ImGui::Button(crystal?"Apply":"Fold")) playback.begin(b,1);
         });
         ImGui::SameLine();
         control(b.amount>0 && !(playback.playing && playback.goal==0),[&]{
-            if (ImGui::Button("Unfold")) playback.begin(b,0);
+            if (ImGui::Button(crystal?"Fade out":"Unfold")) playback.begin(b,0);
         });
         ImGui::SameLine();
         control(playback.playing,[&]{
             if (ImGui::Button("Stop")) playback.playing=false;
         });
-        if (!natural && ImGui::SliderFloat("Glass strength",&b.glass,0,1,"%.2f",clamp))
+    }
+
+    static void opticsControls(SphereInversionSettings& b, Json& patch) {
+        const auto clamp=ImGuiSliderFlags_AlwaysClamp;
+        if (ImGui::SliderFloat("Glass strength",&b.glass,0,1,"%.2f",clamp))
             patch["glass"]=b.glass;
-        ImGui::TextDisabled("World units. Ctrl-click a value to type.");
-        if (!patch.empty()) {
-            api.invoke("render_set",{{"inversphere",patch}});
-            error.clear();
-        }
+        if (ImGui::SliderFloat("Refraction (IOR)",&b.ior,1,2,"%.2f",clamp)) patch["ior"]=b.ior;
+        if (ImGui::SliderFloat("Dispersion",&b.dispersion,0,1,"%.2f",clamp)) patch["dispersion"]=b.dispersion;
+        if (ImGui::Combo("Environment",&b.environment,"Studio\0Dark\0"))
+            patch["environment"]=b.environment==0?"studio":"dark";
     }
 };
 } // namespace splat_render

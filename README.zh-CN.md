@@ -84,8 +84,20 @@ curl.exe -fL https://raw.githubusercontent.com/OpsiClear-4DGS/tsog/1813a0a188220
 - **Mesh Proxy** 从 **Dev → Open Mesh Proxy** 打开。选择 **3D Bounding Box**，移动、旋转或缩放包围盒，实时查看绿色高亮的高斯。点击 **Build proxy** 提取代理网格，可调节弯曲、扭转、局部形变、定向光和同层投影。也可使用整个静态高斯图层或已有选区。[Truck 示例与测试结果](docs/mesh_proxy/usage.md)
 - **Camera Studio** 从 **Dev → Camera Studio → Open Camera Studio** 打开。可以采集关键相机、编辑轨迹和姿态，在独立窗口预览，将路径保存为 JSON，或录制无声的 AVI/MJPEG 视频。[使用说明](README.md#camera-studio) · [模块结构](docs/camera_studio/architecture.md)
 - **两点测量**从工具栏的 **Measure** 打开。选择深度拾取方式后点击两个位置，即可读取场景坐标中的直线距离。可用方式包括首次透射率阈值、加权期望深度、最大权重高斯深度和 CDF/PDF 多表面深度。[四种方式的区别](README.md#two-point-measurement-and-depth-picking)
-- **微缩水晶球** 从 **Render → Inversphere → From camera** 打开。先把相机放在主体前方的空处，再取景。默认 **Natural** 保留黑底上的场景轮廓，拖动视口可绕球观察，滚轮可推进。**Fold / Unfold** 播放折叠与展开，**Compression** 调节远景层次。切换到 **Glass** 可使用带边缘和高光的球壳。用 **Restore 3DGS** 返回原视角。预览保留高斯源数据，暂时隐藏网格模型和点云，停用屏幕选区与测量。[原理与参数](docs/architecture/render-backend.md#微缩水晶球)
+- **[微缩水晶球](#微缩水晶球)** 从 **Render → Inversphere** 打开，提供原位取景和两种球面反演效果。
 - **多视图和实验渲染**包括共享高斯预处理的四视图、Sort-Free 加权合成、Core-Tail 透明度合成和 RaDe-GS 深度及法线显示。各渲染模式的入口和论文见英文版。[实验渲染说明](README.md#research-reproductions-and-experimental-rendering)
+
+### 微缩水晶球
+
+想把卡车装进水晶球，可以在 **3DGS** 中选中车身和轮胎，结束选区工具，再点 **Render → Inversphere → Crystal → Auto fit**。球内高斯保留原来的位置，球外高斯和选区高亮自动隐藏。勾选 **Selection only** 后，球内只显示已选的车身和轮胎。
+
+没有选区时，请关闭 **Selection only**，用 **Auto fit** 根据可见高斯估算范围。调整 **Center** 和 **Radius** 后可用 **Fit sphere** 重新取景，点 **Restore 3DGS** 回到首次取景前的视角。
+
+想把整片风景折成微缩世界，选默认的 **Natural** 保留近黑背景上的自然轮廓，或选 **Glass** 把球外景物折进玻璃球壳。**Auto fit** 会在主体附近寻找空旷的球心，**From camera** 则用当前相机位置。这两种反演模式自动取景时会绕到对侧看向主体，Crystal 保持相机原朝向。**Fold / Unfold** 播放折叠与展开，**Compression** 调节远景层次。
+
+三种模式都可用 **Floater filter** 淡化孤立高斯，用 **Stretch limit** 减弱过大的拖影。细节丢失时可调低强度。**Crystal** 和 **Glass** 支持折射率、色散及 **Studio**（[atelier 全景](resources/crystal/atelier.jpg)）或 **Dark** 环境。**Glass strength** 设为 0 可关闭光学效果。折射只采样当前画面，无法显示被遮挡的表面。
+
+预览保留源数据、选区和撤销记录。效果启用时只显示高斯彩色画面。需要查看网格模型、点云，或使用屏幕选区和测量时，请切回 **3DGS**。[原理与 MCP、Python 参数](docs/architecture/render-backend.md#微缩水晶球)
 
 ## 回归测试
 

@@ -1,6 +1,7 @@
 #include "tsog/TsogSceneNode.h"
 #include "gui/ImguiPage.h"
 #include "gui/guivr.h"
+#include "render/CrystalStudio.h"
 #include "render/RenderBackendRegistry.h"
 
 struct ConcurrentTarget{
@@ -10,6 +11,7 @@ struct ConcurrentTarget{
 
 	CUevent cu_tilesComputed;
 
+	shared_ptr<CudaVirtualMemory> sphereSupport, sphereCoverage, sphereCapture;
 	shared_ptr<CudaVirtualMemory> virt_measurementDepth;
 
 	CUdeviceptr cptr_numVisibleSplats;
@@ -451,6 +453,12 @@ void drawsplats_3dgs_staged(
 				&target.virt_stagedata->cptr,
 				&target.virt_ordering_splatdepth->cptr,
 			};
+			if(target.target.sphereSupport) {
+				// The following staging kernel consumes this layer before the same stream reuses the grid.
+				CURuntime::check(cuMemsetD32Async(target.sphereSupport->cptr, 0, 1u << 20, target.mainstream));
+				editor->prog_gaussians_rendering->launch("kernel_sphereSupport",
+					{&editor->launchArgs, &target.target, &data}, data.count, target.mainstream);
+			}
 			editor->prog_gaussians_rendering->launch("kernel_stageSplats", args, data.count, target.mainstream);
 		});
 		if(sharedMultiView && !target.target.isRight){
@@ -634,16 +642,35 @@ void drawsplats_3dgs_staged(
 }
 
 void drawsplats_inversphere(Scene* scene, vector<ConcurrentTarget> targets){
-	// Use the staged covariance and depth sort even when experimental SoA is on.
-	drawsplats_3dgs_staged(scene, targets);
 	auto editor = SplatEditor::instance;
-	// In the natural view the splats themselves define the silhouette.
 	const auto& sphere = editor->launchArgs.uniforms.inversphere;
-	if (sphere.style != INVERSPHERE_GLASS || sphere.amount <= 0.8f) return;
+	const bool enclosure = sphere.style != INVERSPHERE_NATURAL && sphere.amount > 0;
+	for(auto& view : targets){
+		auto& target = view.target;
+		if(sphere.floaterFilter > 0 && sphere.amount > 0){
+			view.sphereSupport->commit((1u << 20) * sizeof(uint32_t));
+			target.sphereSupport = reinterpret_cast<uint32_t*>(view.sphereSupport->cptr);
+		}
+		if(enclosure){
+			const size_t pixels = size_t(target.width) * target.height;
+			view.sphereCapture->commit(pixels * sizeof(uint64_t));
+			view.sphereCoverage->commit(pixels * sizeof(float));
+			target.sphereCoverage = reinterpret_cast<float*>(view.sphereCoverage->cptr);
+			CURuntime::check(cuMemsetD32Async(view.sphereCoverage->cptr, 0, pixels, view.mainstream));
+		}
+	}
+	drawsplats_3dgs_staged(scene, targets);
+	if (!enclosure) return;
+	// The transmission pass reads neighboring pixels. Never sample its own writes.
+	auto studio = splat_render::crystalStudio();
 	for(auto& concurrent : targets){
 		auto& target = concurrent.target;
+		auto& capture = concurrent.sphereCapture->cptr;
+		CURuntime::check(cuMemcpyDtoDAsync(capture, reinterpret_cast<CUdeviceptr>(target.framebuffer),
+			size_t(target.width) * target.height * sizeof(uint64_t), concurrent.sidestream));
 		editor->prog_gaussians_rendering->launch("kernel_inversphereGlass",
-			{&editor->launchArgs, &target}, target.width * target.height, concurrent.sidestream);
+			{&editor->launchArgs, &target, &capture, &studio.data, &studio.width, &studio.height},
+			target.width * target.height, concurrent.sidestream);
 	}
 	for(auto& concurrent : targets) cuStreamSynchronize(concurrent.sidestream);
 }
@@ -1671,6 +1698,9 @@ void SplatEditor::draw(Scene* scene, vector<RenderTarget>& targets){
 		concurrent.mainstream = mainstream;
 		concurrent.sidestream = sidestream;
 		concurrent.cu_tilesComputed = cu_tilesComputed;
+		concurrent.sphereSupport = CURuntime::allocVirtual("inversphere_support");
+		concurrent.sphereCoverage = CURuntime::allocVirtual("inversphere_coverage");
+		concurrent.sphereCapture = CURuntime::allocVirtual("inversphere_capture");
 		concurrent.virt_measurementDepth = CURuntime::allocVirtual("measurement_depth");
 
 		concurrent.cptr_numVisibleSplats           = CURuntime::alloc("numVisibleSplats", 8);

@@ -144,6 +144,10 @@ class RouterTests(unittest.TestCase):
     def test_local_intent_and_followups(self):
         for query, expected in [
                 ("把这个场景放进微缩水晶球", {"render_set", "camera_set", "viewport_capture"}),
+                ("给已选的卡车自动拟合球，打开 Crystal 模式", {"render_set", "camera_set", "viewport_capture"}),
+                ("把折射率调低，再加一点色散", {"render_set", "viewport_capture"}),
+                ("打开 selectionOnly", {"render_set", "viewport_capture"}),
+                ("Tune the floater filter and stretch limit", {"render_set", "viewport_capture"}),
                 ("把相机对准选中的图层，然后关闭网格和坐标轴", {"camera_set", "render_set"}),
                 ("把 TSOG 暂停在 1.2 秒", {"tsog_playback"}),
                 ("Frame the selected layer with the camera.", {"camera_set"}),
@@ -160,6 +164,13 @@ class RouterTests(unittest.TestCase):
         self.assertNotIn("tsog_playback", self.route("相机拉近", previous="播放 TSOG")[1])
         self.assertEqual(self.route("你好")[1], {"editor_state", FIND, CALL})
         self.assertLessEqual(len(self.route(" ".join(self.catalog))[1]), MAX_DIRECT + 2)
+
+    def test_sphere_preview_and_selection(self):
+        for prompt in ("Inversphere", "Switch to a crystal sphere", "Preview sphere inversion"):
+            names = self.route(prompt)[1]
+            self.assertIn("render_set", names)
+            self.assertNotIn("select_sphere", names)
+        self.assertIn("select_sphere", self.route("Use a sphere selection")[1])
 
     def test_grounded_object_routes(self):
         vision = {"editor_state", "viewport_capture", "selector_state", "selector_preview",

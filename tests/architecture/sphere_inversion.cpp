@@ -1,15 +1,18 @@
 #include "render/SphereInversion.h"
+#include "render/SphereSupport.h"
 #include <cmath>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
 #include <type_traits>
+#include <vector>
 
 using sphere_inversion::Profile;
 using sphere_inversion::evaluate;
 using sphere_inversion::inverseDirection;
 static_assert(std::is_trivially_copyable<SphereInversionSettings>::value);
-static_assert(sizeof(SphereInversionSettings) == 8 * sizeof(float) + sizeof(int));
+// The trailing selection mask occupies one aligned word in the CUDA argument block.
+static_assert(sizeof(SphereInversionSettings) == 12 * sizeof(float) + 3 * sizeof(int));
 
 namespace {
 void check(bool result, const char* reason) {
@@ -83,6 +86,112 @@ void checkNatural() {
     }
 }
 
+void checkCrystal() {
+    SphereInversionSettings s;
+    s.style = INVERSPHERE_CRYSTAL;
+    s.radius = 4.0f;
+    s.farDistance = 1.0f;  // Inversion-only parameters do not affect this crop.
+    Profile p;
+    for (float r : {0.0f, 0.0001f, 1.0f, 4.0f}) {
+        check(evaluate(s, r, p), "crystal lost an interior point");
+        near(p.tangential, 1.0f);
+        near(p.radial, 1.0f);
+        near(p.opacity, 1.0f);
+    }
+    checkDifferential(s);
+    check(!evaluate(s, 4.01f, p), "crystal did not crop");
+    using sphere_inversion::wallScale;
+    near(wallScale(s, 0.0f, 0.1f), 1.0f);
+    near(wallScale(s, 4.0f, 0.1f), 0.0f);
+    for (float r : {3.5f, 3.7f, 3.72f, 3.75f, 3.95f}) {
+        const float scale = wallScale(s, r, 0.1f);
+        check(scale >= 0.0f && scale <= 1.0f && r + 2.828427f * 0.1f * scale <= 4.00001f,
+              "crystal footprint crossed the wall");
+    }
+    s.amount = 0.5f;
+    check(evaluate(s, 5.0f, p), "crystal transition clipped");
+    near(p.opacity, 0.5f);
+    near(wallScale(s, 4.0f, 0.1f), 0.5f);
+    s.amount = 0.0f;
+    check(evaluate(s, 5.0f, p), "disabled crop");
+    near(p.opacity, 1.0f);
+    near(wallScale(s, 4.0f, 0.1f), 1.0f);
+}
+
+void checkSupport() {
+    using namespace sphere_inversion;
+    static_assert(supportCells <= (1u << 20));
+    SphereInversionSettings s;
+    s.style = INVERSPHERE_CRYSTAL;
+    Stencil sample;
+    std::vector<unsigned> grid(supportCells);
+    auto scatter = [&](const Stencil& st) {
+        for (unsigned i = 0; i < 8; ++i) {
+            check(st.index(i) < grid.size(), "support cell out of bounds");
+            grid[st.index(i)] += st.deposit(st.weight(i));
+        }
+    };
+    for (float x : {-1.0f, 1.0f}) {
+        check(stencil(s, Vec{x,0,0}, 1.0f, 0.8f, sample), "boundary cell");
+        scatter(sample);
+        near(sample.neighbors(grid.data()), 0.0f);
+    }
+    const Vec offGrid{0.150f, -0.203f, 0.6f};
+    check(stencil(s, offGrid, offGrid.length(), 1.0f, sample), "off-grid point");
+    scatter(sample);
+    near(sample.neighbors(grid.data()), 0.0f);
+    scatter(sample);
+    near(sample.neighbors(grid.data()), 1.0f, 0.05f);
+    Stencil nearby;
+    const Vec next = offGrid + Vec{0.005f, 0, 0};
+    check(stencil(s, next, next.length(), 1.0f, nearby), "nearby sample");
+    scatter(nearby);
+    check(sample.neighbors(grid.data()) > 1.5f, "neighbor across cells missing");
+    check(!stencil(s, Vec{2,0,0}, 2.0f, 1.0f, sample), "outside crystal grid");
+    check(!stencil(s, Vec{0,0,0}, std::numeric_limits<float>::quiet_NaN(), 1.0f, sample),
+          "invalid distance in grid");
+    for (int style : {INVERSPHERE_GLASS, INVERSPHERE_NATURAL}) {
+        s.style = style;
+        check(stencil(s, Vec{6000,0,0}, 6000.0f, 0.4f, sample), "unbounded grid");
+        check(sample.index(7) < grid.size(), "out-of-bounds far point");
+        near(wallScale(s, 1.0f, 0.2f), 1.0f);
+    }
+}
+
+void checkFilters() {
+    using sphere_inversion::filterOpacity;
+    using sphere_inversion::majorScale;
+    SphereInversionSettings s;
+    near(majorScale(s, .03f, 100), 1.0f);
+    near(majorScale(s, .18f, 4), 1.0f);
+    check(majorScale(s, .25f, 35) < .5f, "elongated major radius");
+    for (int style : {INVERSPHERE_GLASS, INVERSPHERE_NATURAL, INVERSPHERE_CRYSTAL}) {
+        s.style = style;
+        const float mist = filterOpacity(s, 0, 0.04f, 0.5f, 0.01f, 0.01f, 2.0f);
+        check(mist < 0.2f && mist > 0.0f, "isolated low-opacity point");
+        near(filterOpacity(s, 10, 0.04f, 0.5f, 0.01f, 0.01f, 2.0f), 1.0f);
+        near(filterOpacity(s, 10, 0.8f, 0.5f, 0.05f, 0.03f, 50.0f), 1.0f);
+        check(filterOpacity(s, 10, 0.8f, 0.5f, 0.2f, 0.8f, 50.0f) < 0.1f, "huge splat");
+    }
+    s.stretchLimit = 0.0f;
+    near(majorScale(s, .25f, 35), 1.0f);
+    near(filterOpacity(s, 10, 0.8f, 0.5f, 0.2f, 0.8f, 50.0f), 1.0f);
+    s.floaterFilter = 0.0f;
+    near(filterOpacity(s, 0, 0.04f, 0.5f, 0.2f, 0.8f, 50.0f), 1.0f);
+    s.floaterFilter = s.stretchLimit = 1.0f;
+    near(majorScale(s, .30f, 100), .1f);
+    near(majorScale(s, .30f, 12), .5f);
+    float previous = 1.0f;
+    for (float t : {0.0f, 0.1f, 0.4f, 0.8f, 1.0f}) {
+        s.amount = t;
+        float value = filterOpacity(s, 0, 0.04f, 0.5f, 0.2f, 0.8f, 50.0f);
+        if (t == 0.0f) near(value, 1.0f);
+        check(value >= 0.0f && value <= previous, "non-monotone filter transition");
+        previous = value;
+    }
+    near(previous, 0.0f);
+}
+
 void checkDirections() {
     const Vec x{1.0f, 0.0f, 0.0f};
     const Vec ray{1.0f, 2.0f, 0.0f};
@@ -118,6 +227,9 @@ void checkDirections() {
 
 int main() {
     checkNatural();
+    checkCrystal();
+    checkSupport();
+    checkFilters();
     checkDirections();
     SphereInversionSettings s;
     s.style = INVERSPHERE_GLASS;
@@ -177,5 +289,5 @@ int main() {
     s.compression = 0.0f;
     s.radius = 0.0f;
     check(!evaluate(s, 3.0f, p), "zero radius accepted");
-    std::cout << "Sphere inversion profile and differential passed\n";
+    std::cout << "Sphere mapping, support, footprint and filter tests passed\n";
 }

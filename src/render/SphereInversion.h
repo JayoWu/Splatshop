@@ -2,6 +2,7 @@
 
 inline constexpr int INVERSPHERE_NATURAL = 0;
 inline constexpr int INVERSPHERE_GLASS = 1;
+inline constexpr int INVERSPHERE_CRYSTAL = 2;
 
 // Shared by the editor and the NVRTC renderer. All lengths are world-space.
 struct SphereInversionSettings {
@@ -14,6 +15,12 @@ struct SphereInversionSettings {
     float amount = 1.0f;
     float glass = 0.65f;
     int style = INVERSPHERE_NATURAL;
+    float floaterFilter = 0.5f;
+    float stretchLimit = 0.6f;
+    float ior = 1.38f;
+    float dispersion = 0.22f;
+    int environment = 0; // 0 studio, 1 dark
+    bool selectionOnly = false; // Crystal preview mask. Never edit flags.
 };
 
 #ifndef __CUDACC_RTC__
@@ -48,7 +55,15 @@ SPLATSHOP_SPHERE_HD inline bool evaluate(
     const float R = settings.radius;
     const float D = settings.farDistance;
     const float mu = settings.compression;
-    if (!(R > 0.0f && R <= largest && mu >= 0.0f && mu <= largest &&
+    if (!(R > 0.0f && R <= largest)) return false;
+    if (settings.style == INVERSPHERE_CRYSTAL) {
+        // Clip original world-space centers only, including the pole. The
+        // source geometry, differential and view direction stay untouched.
+        if (r <= R) return true;
+        out.opacity = (1.0f - t) * (1.0f - t) * (1.0f + 2.0f * t);
+        return t < 1.0f;
+    }
+    if (!(mu >= 0.0f && mu <= largest &&
           (D == 0.0f || (D > R && D <= largest)))) return false;
     if (settings.style != INVERSPHERE_NATURAL && settings.style != INVERSPHERE_GLASS)
         return false;

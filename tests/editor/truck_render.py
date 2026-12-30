@@ -3,7 +3,7 @@ import json
 import math
 import time
 
-from truck_sdk import N, PRESET, ROOT, main
+from truck_sdk import KEEP, N, PRESET, ROOT, main, select_truck
 from splatshop import EditorError
 
 OUT = ROOT / "build/editor-render-results"
@@ -42,7 +42,11 @@ def verify_inversphere(editor, layer, initial):
         for name in settings.keys() - {"center"}:
             assert math.isclose(values[name], settings[name], rel_tol=1e-6), values
         for invalid in ({"style": "bad"}, {"radius": 0}, {"farDistance": 1}, {"center": [0, 0]},
-                        {"compression": -1}, {"glass": 1.2}, {"amount": -.01}, {"unexpected": 1}):
+                        {"compression": -1}, {"glass": 1.2}, {"amount": -.01}, {"unexpected": 1},
+                        {"floaterFilter": -.01}, {"stretchLimit": 1.01}, {"dispersion": 1.01},
+                        {"ior": .99}, {"ior": 2.01}, {"environment": "other"}, {"autoFit": 1},
+                        {"autoFit": True, "center": [0, 0, 0]}, {"autoFit": True, "radius": 3},
+                        {"autoFit": True, "farDistance": 0}, {"selectionOnly": "yes"}):
             reject(editor, "render_set", renderer="3dgs", grid=True, inversphere=invalid)
         reject(editor, "depth_pick", x=.5, y=.5)
         reject(editor, "depth_capture", source="framebuffer", maxSide=96)
@@ -73,6 +77,80 @@ def verify_inversphere(editor, layer, initial):
     print("Inversphere orbit, controls, rejection and unchanged scene passed.", flush=True)
 
 
+def verify_auto_fit(editor, key, config, initial):
+    camera = initial["camera"]
+    controls = dict(floaterFilter=.73, stretchLimit=.29, ior=1.52, dispersion=.43, glass=.86, amount=1)
+    # A request may preconfigure the sphere without switching the active renderer.
+    state = editor.call("render_set", inversphere={"style": "crystal", "autoFit": True})
+    assert state == read_render(editor) and state["renderer"] == "3dgs"
+    visible = state["inversphere"]
+    assert visible["style"] == "crystal" and "autoFit" not in visible
+    assert 0 < visible["radius"] < 1e9 and all(map(math.isfinite, visible["center"]))
+
+    # Discard the temporary selection as a group, preserving the original undo and redo stacks.
+    fits = {}
+    with editor.transaction("Auto fit Truck body and wheels", review=True) as tx:
+        select_truck(tx, key, config)
+    try:
+        selected = editor.selection_state(key)
+        assert selected["selected"] == KEEP and selected["live"] == N
+        bounds = selected["bounds"]
+        diagonal = math.dist(bounds["min"], bounds["max"])
+        for style in ("crystal", "natural", "glass"):
+            environment = "dark" if style == "glass" else "studio"
+            patch = dict(controls, style=style, autoFit=True, environment=environment)
+            result = editor.call("render_set", renderer="inversphere", inversphere=patch)
+            assert result == read_render(editor) and result["renderer"] == "inversphere"
+            values = fits[style] = result["inversphere"]
+            assert values["style"] == style and values["environment"] == environment
+            assert "autoFit" not in values and values["farDistance"] == 0
+            assert all(math.isclose(values[k], v, rel_tol=1e-6) for k, v in controls.items()), values
+            # Compare against the world-space selection, independent of viewport UI and JPEG changes.
+            offset = math.dist(values["center"], selected["center"])
+            if style == "crystal":
+                # The fit ignores nearly transparent samples and pads the bounding sphere by 6%.
+                assert offset < .01 * diagonal, (selected, values)
+                assert math.isclose(values["radius"], .53 * diagonal, rel_tol=.02), (bounds, values)
+                assert not values["selectionOnly"]
+                with editor.preserve_camera():
+                    editor.camera_set(target=values["center"], radius=3.4*values["radius"])
+                    masked = editor.call("render_set", inversphere={"selectionOnly": True})
+                    assert masked["inversphere"] == dict(values, selectionOnly=True)
+                    (OUT / "auto-selected-only.jpg").write_bytes(editor.capture(1280))
+                    editor.call("render_set", inversphere={"selectionOnly": False})
+                    assert editor.selection_state(key) == selected
+            else:
+                assert 0 < values["radius"] < offset < 2 * diagonal, values
+        assert editor.state()["camera"] == camera
+    finally:
+        editor.set_renderer("3dgs")
+        editor.finish_review(tx.result["reviewId"], accept=False)
+    assert editor.selection_state(key)["selected"] == 0
+    assert editor.state()["scene"] == initial["scene"]
+
+    # Replay the fitted parameters without the selection highlight. The captures are visual evidence.
+    scale = math.hypot(1, 1 / (.82 * math.tan(math.radians(camera["fovY"]) / 2)))
+    with editor.preserve_camera():
+        for style, values in fits.items():
+            orbit = {} if style == "crystal" else dict(yaw=camera["yaw"] + math.pi, pitch=-camera["pitch"])
+            editor.camera_set(target=values["center"], radius=scale * values["radius"], **orbit)
+            result = editor.call("render_set", renderer="inversphere", inversphere=values)
+            assert result == read_render(editor) and result["inversphere"] == values
+            frame = editor.capture(1280)
+            assert frame.startswith(b"\xff\xd8") and frame.endswith(b"\xff\xd9")
+            (OUT / f"auto-{style}.jpg").write_bytes(frame)
+            if style == "crystal":
+                bare = editor.call("render_set", inversphere={"glass": 0, "ior": 1, "dispersion": 0})
+                assert bare == read_render(editor) and bare["inversphere"] == dict(values, glass=0, ior=1, dispersion=0)
+                frame = editor.capture(1280)
+                assert frame.startswith(b"\xff\xd8") and frame.endswith(b"\xff\xd9")
+                (OUT / "auto-crystal-bare.jpg").write_bytes(frame)
+    editor.call("render_set", renderer="3dgs", inversphere=initial["render"]["inversphere"])
+    assert editor.state() == initial
+    print("Auto fit and selection history passed. Crystal:", fits["crystal"], flush=True)
+    return {"visible": visible, "selected": fits}
+
+
 def run(editor, path):
     tools = {t["name"]: t for t in editor.tools()}
     ids = tools["render_set"]["inputSchema"]["properties"]["renderer"]["enum"]
@@ -94,6 +172,7 @@ def run(editor, path):
     assert capabilities["3dgs"]["calibratedViews"] and capabilities["sort_free"]["measurementDepth"]
     assert not capabilities["perspective"]["measurementDepth"]
     reject(editor, "render_set", renderer="unknown", grid=True)
+    reject(editor, "render_set", renderer="inversphere", grid=True, inversphere={"style": "crystal", "autoFit": True})
 
     layer = editor.import_scene(path.name, timeout=90)
     assert layer["kind"] == "3dgs" and layer["count"] == N, layer
@@ -149,6 +228,7 @@ def run(editor, path):
     assert final["camera"] == initial["camera"] and final["scene"] == initial["scene"]
     assert editor.call("selection_inspect", id=layer["id"])["live"] == N
     report = {"backends": state["backends"], "depths": depths, "gaussians": N}
+    report["autoFit"] = verify_auto_fit(editor, layer["id"], config, final)
     (OUT / "report.json").write_text(json.dumps(report, indent=2), encoding="utf8")
     print("Four distinct renderers, depth, capability checks and unchanged scene passed.", flush=True)
 

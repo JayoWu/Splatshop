@@ -43,7 +43,10 @@ HINTS = (
     (r"拾取|深度值|三维坐标|pick depth|depth pick", "depth_pick"),
     (r"撤销|重做|undo|redo", "history_step"),
     (r"坐标轴|网格线|网格和|网格与|地网|背景网格|关闭网格|显示网格|grid|axes|渲染器|renderer", "render_set"),
-    (r"水晶球|球面反演|微缩球|inversphere|crystal ball|sphere inversion", "render_set camera_set viewport_capture"),
+    (r"水晶球|玻璃球|球面反演|微缩球|自动球心|自动拟合球|inversphere|(?<![a-z])crystal(?![a-z])"
+     r"|glass sphere|sphere inversion|autofit", "render_set camera_set viewport_capture"),
+    (r"折射率|色散|浮点抑制|拉伸限制|玻璃强度|floater ?filter|stretch ?limit|dispersion|glass strength"
+     r"|selectiononly|index of refraction|(?<![a-z])ior(?![a-z])", "render_set viewport_capture"),
     (r"分辨率|窗口尺寸|resolution|720p|1080p|\b4k\b", "render_resolution"),
     (r"多视|四视|multi[- ]?view", "render_multiview"),
     (r"法线|rade|normal map", "render_rade"),
@@ -65,7 +68,7 @@ HINTS = (
     (r"前景|背景种子|智能选择|gaussian.?selector|foreground", "selector_preview selector_state selector_finish"),
     (r"框选|矩形|rectangle", "select_rectangle select_box selection_state"),
     (r"笔刷|刷选|brush", "select_brush selection_state"),
-    (r"球选|球形|sphere", "select_sphere selection_state"),
+    (r"球选|球形|(?<!crystal )(?<!glass )(?<![a-z])sphere(?! inversion)", "select_sphere selection_state"),
     (r"选区投影|选区掩码|选区签名|selection (?:mask|projection|signature)", "selection_inspect"),
     (r"选区|选中.*高斯|selection", "selection_state"),
     (r"全选|选择全部高斯|\bselect all\b", "selection_all"),

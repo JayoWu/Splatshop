@@ -520,6 +520,8 @@ struct RenderTarget{
 	bool cameraPreview = false;
 	bool usePrecomputedCov3D = false;
 	bool isLeft = false;
+	uint32_t* sphereSupport = nullptr;
+	float* sphereCoverage = nullptr;
 	bool isRight = false;
 };
 

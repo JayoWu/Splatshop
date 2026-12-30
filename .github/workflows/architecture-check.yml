@@ -32,3 +32,5 @@ jobs:
           "$RUNNER_TEMP/render-selector"
           g++ -std=c++17 -I src tests/architecture/sphere_inversion.cpp -o "$RUNNER_TEMP/sphere"
           "$RUNNER_TEMP/sphere"
+          g++ -std=c++17 -I src tests/architecture/inversphere_fit.cpp -o "$RUNNER_TEMP/inversphere-fit"
+          "$RUNNER_TEMP/inversphere-fit"

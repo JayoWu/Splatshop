@@ -295,6 +295,7 @@ void kernel_render_gaussians(
 
 	// Transfer colors from register "pixel" to global memory. 
 	if(pixel_x < width && pixel_y < height){
+		if(target.sphereCoverage) target.sphereCoverage[pixelID] = 1.0f - remainingTranslucency;
 		if(args.uniforms.measurementDepthMode == 1 && expectedWeightSum > 0.0f){
 			measurementDepth = expectedDepthSum / expectedWeightSum;
 		}

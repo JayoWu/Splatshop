@@ -11,7 +11,7 @@ target_sources(${TARGET_NAME} PRIVATE
     src/editor/EditorRuntime.cpp src/editor/Transaction.cpp
     src/editor/selection/SelectionEdit.cpp src/editor/operations/ExperimentTools.cpp
     src/editor/queries/DepthPick.cpp src/editor/queries/SelectionEvidence.cpp
-    src/editor/queries/SceneState.cpp
+    src/editor/queries/InversphereFit.cpp src/editor/queries/SceneState.cpp
     src/editor/operations/EditorTools.cpp src/editor/operations/EditTools.cpp
     src/editor/operations/ProxyTools.cpp src/editor/operations/SelectorTools.cpp
     src/editor/operations/ProjectTools.cpp src/editor/operations/SelectionTools.cpp
@@ -36,6 +36,10 @@ if(SPLATSHOP_BUILD_EDITOR_TESTS)
     add_executable(sphere_inversion_tests tests/architecture/sphere_inversion.cpp)
     target_include_directories(sphere_inversion_tests PRIVATE src)
     add_test(NAME sphere_inversion COMMAND sphere_inversion_tests)
+
+    add_executable(inversphere_fit_tests tests/architecture/inversphere_fit.cpp)
+    target_include_directories(inversphere_fit_tests PRIVATE src)
+    add_test(NAME inversphere_fit COMMAND inversphere_fit_tests)
     find_package(Python3 3.10 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         foreach(_case contract providers)
