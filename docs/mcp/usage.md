@@ -188,6 +188,8 @@ python -B tests/mcp/editor_smoke.py $ply --editing --p1 --p2
 
 ## 新功能怎样接入
 
+开发 Agent 请按 [MCP 工具注册规范](development.md) 接入。新工具需要同步原生注册、公开契约、助手发现和权限验证。
+
 1. 业务模块提供可复用的控制方法和只读快照，例如 [Mesh Proxy 控制类型](../../src/mesh_proxy/Control.h)。避免业务代码依赖 MCP 或 HTTP。
 2. 在 [editor/operations](../../src/editor/operations) 或 [editor/queries](../../src/editor/queries) 中向 [EditorApi](../../src/editor/EditorApi.h) 注册资源和工具，声明参数范围与副作用。可参考 [ProxyTools.cpp](../../src/editor/operations/ProxyTools.cpp)。`--mcp-catalog` 注册时没有编辑器实例，只有处理实际请求的回调才能访问实例。
 3. [EditorApi.cpp](../../src/editor/EditorApi.cpp) 统一校验参数并检查调用线程。[Protocol.cpp](../../src/mcp/Protocol.cpp) 负责 JSON-RPC 请求与响应。[Server.cpp](../../src/mcp/Server.cpp) 在网络线程接收和排队，渲染完成后主线程每帧处理一个请求。耗时任务返回状态，客户端通过查询跟进。

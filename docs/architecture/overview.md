@@ -19,6 +19,8 @@
 
 ## 接口约定
 
+开发 Agent 新增功能前先查[工具注册规范](../mcp/development.md)，其中包括 C++ 注册示例、权限分组、助手路由和实际调用验收。
+
 - [原生工具契约](../../scripts/mcp_contract.json) 记录权限分组、资源、事务和任务白名单。完整版本有 70 个工具、5 个资源。关闭 GaussianSelector 后有 67 个工具、4 个资源。`lab_experiment`、助手路由和 Skill 属于私有能力，不计入公开工具。
 - 注册函数只能声明元数据和回调。`--mcp-catalog` 在初始化窗口和 GPU 前运行。工具参数采用封闭对象，写清单位、坐标原点、图层范围、失败条件、只读和破坏性标志。
 - 增加操作时同步 [路由](../../scripts/ai_assistant/tool_router.py)、[审批](../../src/ai_assistant/Session.cpp)、契约和测试。新增图片工具还要检查 `isImageCapture`。通用 SDK 调用已支持结构化结果，图片经内容块返回。

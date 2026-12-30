@@ -8,7 +8,7 @@
 
 ## Extension points
 
-Start with [the architecture guide](docs/architecture/overview.md). Pick the narrowest applicable interface.
+Start with [the architecture guide](docs/architecture/overview.md). Pick the narrowest applicable interface. For each new feature, decide whether agents need to query or execute it independently. Follow the [MCP tool registration guide](docs/mcp/development.md) for public tools and resources.
 
 - Keep live scene access on the editor thread. GUI actions and Editor API operations share native state transitions, validation and undo. Document units and selection scope. Preserve no-op history and reject stale edits.
 - Register public operations in the Editor API. Registration must work with a null editor for `--mcp-catalog`. Update `scripts/mcp_contract.json`, Assistant routing, consent checks and tests for intentional contract changes. Review transaction and job membership separately. Keep protocols free of scene logic.
